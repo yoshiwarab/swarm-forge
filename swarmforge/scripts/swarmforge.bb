@@ -249,10 +249,6 @@
           dir ["outbox/tmp" "sent" "failed" "inbox/new" "inbox/in_process" "inbox/completed"]]
     (fs/create-dirs (fs/path (:worktree-path row) ".swarmforge" "handoffs" dir))))
 
-(defn write-tmux-env-file! [ctx]
-  (spit (str (:tmux-env-file ctx))
-        (str (tmux/environment (:tmux-runtime ctx)) "\n")))
-
 (defn sync-worktree-scripts! [ctx]
   (doseq [row (:roles ctx)
           :let [worktree-path (:worktree-path row)]
@@ -268,8 +264,7 @@
       (fs/create-dirs (fs/path role-state-dir "notify"))
       (fs/copy (:sessions-file ctx) (fs/path role-state-dir "sessions.tsv") {:replace-existing true})
       (fs/copy (:roles-file ctx) (fs/path role-state-dir "roles.tsv") {:replace-existing true})
-      (fs/copy (:tmux-socket-file ctx) (fs/path role-state-dir "tmux-socket") {:replace-existing true})
-      (fs/copy (:tmux-env-file ctx) (fs/path role-state-dir "tmux-env") {:replace-existing true}))))
+      (fs/copy (:tmux-socket-file ctx) (fs/path role-state-dir "tmux-socket") {:replace-existing true}))))
 
 (defn check-dependency! [command]
   (when-not (command-exists? command)
@@ -468,7 +463,6 @@
      :tmux-socket tmux-socket
      :tmux-runtime tmux-runtime
      :tmux-socket-file (fs/path state-dir "tmux-socket")
-     :tmux-env-file (fs/path state-dir "tmux-env")
      :tmux-window-base-index 0
      :tmux-pane-base-index 0}))
 
@@ -513,7 +507,6 @@
         (println (str green "Launching SwarmForge tmux sessions..." reset))
         (doseq [row (:roles ctx)]
           (create-role-session! ctx (:session row) (:display-name row)))
-        (write-tmux-env-file! ctx)
         (sync-worktree-scripts! ctx)
         (start-handoff-daemon! ctx)
         (println (str green "Starting agents..." reset))

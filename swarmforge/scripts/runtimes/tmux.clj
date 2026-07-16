@@ -98,10 +98,6 @@
        " && exec tmux -S " (sq socket)
        " attach-session -t " (sq session)))
 
-(defn environment [{:keys [socket]}]
-  (str/trim (:out (run! "tmux" "-S" socket "display-message" "-p"
-                        "#{socket_path},#{pid},#{pane_id}"))))
-
 (defn attach! [{:keys [socket]} session]
   (run! {:in :inherit :out :inherit :err :inherit}
         "tmux" "-S" socket "attach-session" "-t" session))
