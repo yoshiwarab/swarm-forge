@@ -142,7 +142,8 @@
         (fs/delete-tree root)))))
 
 (deftest swarmforge-terminal-bridge-preserves-adapter-globals
-  (let [root (tmp-dir)]
+  (let [tmp (tmp-dir)
+        root (fs/path tmp "project's files")]
     (try
       (write-file (fs/path root "swarmforge/scripts/swarm-terminal-adapter.sh")
                   (str "load_terminal_backend() {\n"
@@ -150,7 +151,7 @@
                        "}\n"))
       (write-file (fs/path root "swarmforge/scripts/terminal-adapters/probe.sh")
                   (str "terminal_open_session() {\n"
-                       "  printf '%s\\n' \"$WORKING_DIR|$TMUX_SOCKET|$1|$2|$3\"\n"
+                       "  printf '%s\\n' \"$WORKING_DIR|$TMUX_SOCKET|$1|$2|$3|$4\"\n"
                        "}\n"))
       (let [result (run {:dir root}
                         (script "swarmforge.bb")
@@ -159,10 +160,14 @@
                         "probe")]
         (is (str/includes? (:out result) (str root "|")))
         (is (str/includes? (:out result) "|swarmforge-specifier|SwarmForge Specifier|"))
+        (is (str/includes? (:out result)
+                           (str "|cd '" (str/replace (str root) "'" "'\"'\"'")
+                                "' && exec tmux -S '/tmp/swarmforge-")))
+        (is (str/includes? (:out result) "attach-session -t 'swarmforge-specifier'"))
         (is (not (str/includes? (:out result) "cd ''")))
         (is (not (str/includes? (:out result) "-S ''"))))
       (finally
-        (fs/delete-tree root)))))
+        (fs/delete-tree tmp)))))
 
 (deftest swarmforge-agent-start-delay-is-configurable
   (let [default-result (run {:dir repo-root}

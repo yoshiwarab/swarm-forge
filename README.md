@@ -301,9 +301,11 @@ terminal_open_session() {
   local session="$1"
   local title="$2"
   local sibling_id="${3:-}"
+  local attach_command="$4"
 
-  # Open a terminal surface that runs:
-  # cd "$WORKING_DIR" && exec tmux -S "$TMUX_SOCKET" attach-session -t "$session"
+  # Open a terminal surface that runs the complete, shell-quoted command in
+  # "$attach_command". The backend must treat this command as opaque rather
+  # than constructing a tmux command itself.
   #
   # Print a stable window/tab id to stdout.
 }

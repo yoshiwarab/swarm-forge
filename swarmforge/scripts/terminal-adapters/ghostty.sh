@@ -39,14 +39,14 @@ terminal_open_session() {
   local session="$1"
   local title="$2"
   local sibling_id="${3:-}"
+  local attach_command="$4"
 
-  osascript - "$WORKING_DIR" "$session" "$title" "$TMUX_SOCKET" "$sibling_id" <<'APPLESCRIPT'
+  osascript - "$WORKING_DIR" "$title" "$attach_command" "$sibling_id" <<'APPLESCRIPT'
 on run argv
   set workingDir to item 1 of argv
-  set tmuxSession to item 2 of argv
-  set tmuxSocket to item 4 of argv
-  set siblingTabId to item 5 of argv
-  set initialCmd to "cd " & quoted form of workingDir & " && exec tmux -S " & quoted form of tmuxSocket & " attach-session -t " & quoted form of tmuxSession & linefeed
+  set attachCommand to item 3 of argv
+  set siblingTabId to item 4 of argv
+  set initialCmd to attachCommand & linefeed
 
   tell application "Ghostty"
     set cfg to new surface configuration

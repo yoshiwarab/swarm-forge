@@ -417,6 +417,11 @@
 (defn terminal-call-out [ctx command & args]
   (str/trim (:out (apply terminal-call ctx command args))))
 
+(defn tmux-attach-command [ctx session]
+  (str "cd " (sq (:working-dir ctx))
+       " && exec tmux -S " (sq (:tmux-socket ctx))
+       " attach-session -t " (sq session)))
+
 (defn open-terminal-surfaces! [ctx]
   (if (terminal-call-ok? ctx "terminal_backend_can_open_sessions")
     (do
@@ -428,7 +433,11 @@
              index 0
              previous-window-id ""]
         (when-let [row (first rows)]
-          (let [window-id (terminal-call-out ctx "terminal_open_session" (:session row) (str "SwarmForge " (:display-name row)) previous-window-id)]
+          (let [window-id (terminal-call-out ctx "terminal_open_session"
+                                             (:session row)
+                                             (str "SwarmForge " (:display-name row))
+                                             previous-window-id
+                                             (tmux-attach-command ctx (:session row)))]
             (if (terminal-call-ok? ctx "terminal_backend_tracks_windows")
               (do
                 (spit (str (:window-ids-file ctx)) (str window-id "\n") :append true)
@@ -553,7 +562,12 @@
   (let [local-script-dir (fs/path root "swarmforge" "scripts")
         ctx (cond-> (assoc (context root) :terminal-backend backend)
               (fs/exists? local-script-dir) (assoc :script-dir local-script-dir))]
-    (println (terminal-call-out ctx "terminal_open_session" "swarmforge-specifier" "SwarmForge Specifier" ""))))
+    (println (terminal-call-out ctx
+                                "terminal_open_session"
+                                "swarmforge-specifier"
+                                "SwarmForge Specifier"
+                                ""
+                                (tmux-attach-command ctx "swarmforge-specifier")))))
 
 (defn test-tmux-base-indexes! [tmux-socket]
   (let [ctx (detect-tmux-base-indexes {:tmux-socket tmux-socket

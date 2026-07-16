@@ -36,18 +36,18 @@ APPLESCRIPT
 terminal_open_session() {
   local session="$1"
   local title="$2"
+  local attach_command="$4"
 
-  osascript - "$WORKING_DIR" "$session" "$title" "$TMUX_SOCKET" <<'APPLESCRIPT'
+  osascript - "$WORKING_DIR" "$title" "$attach_command" <<'APPLESCRIPT'
 on run argv
   set workingDir to item 1 of argv
-  set tmuxSession to item 2 of argv
-  set windowTitle to item 3 of argv
-  set tmuxSocket to item 4 of argv
+  set windowTitle to item 2 of argv
+  set attachCommand to item 3 of argv
 
   tell application "Terminal"
     activate
     set newTab to do script ""
-    do script "cd " & quoted form of workingDir & " && exec tmux -S " & quoted form of tmuxSocket & " attach-session -t " & quoted form of tmuxSession in newTab
+    do script attachCommand in newTab
     set custom title of newTab to windowTitle
     return id of front window
   end tell

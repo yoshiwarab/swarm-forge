@@ -51,6 +51,11 @@
 (defn terminal-out [script-dir working-dir tmux-socket backend command & args]
   (str/trim (:out (apply process/sh (apply adapter-script script-dir working-dir tmux-socket backend command args)))))
 
+(defn tmux-attach-command [working-dir tmux-socket session]
+  (str "cd " (sq working-dir)
+       " && exec tmux -S " (sq tmux-socket)
+       " attach-session -t " (sq session)))
+
 (defn tmux-session? [tmux-socket session]
   (zero? (:exit (process/sh {:continue true} "tmux" "-S" tmux-socket "has-session" "-t" session))))
 
@@ -101,7 +106,11 @@
                                (if (< count missing-threshold)
                                  (assoc counts index count)
                                  (let [new-window-id (terminal-out script-dir working-dir tmux-socket backend
-                                                                   "terminal_open_session" session title cleanup-window-id)]
+                                                                   "terminal_open_session"
+                                                                   session
+                                                                   title
+                                                                   cleanup-window-id
+                                                                   (tmux-attach-command working-dir tmux-socket session))]
                                    (when-not (str/blank? new-window-id)
                                      (rewrite-window-id! window-state-file window-ids-file index new-window-id))
                                    (assoc counts index 0)))))))

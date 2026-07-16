@@ -40,20 +40,19 @@ APPLESCRIPT
 terminal_open_session() {
   local session="$1"
   local title="$2"
+  local attach_command="$4"
 
-  osascript - "$WORKING_DIR" "$session" "$title" "$TMUX_SOCKET" <<'APPLESCRIPT'
+  osascript - "$WORKING_DIR" "$title" "$attach_command" <<'APPLESCRIPT'
 on run argv
   set workingDir to item 1 of argv
-  set tmuxSession to item 2 of argv
-  set windowTitle to item 3 of argv
-  set tmuxSocket to item 4 of argv
-  set attachCmd to "cd " & quoted form of workingDir & " && exec tmux -S " & quoted form of tmuxSocket & " attach-session -t " & quoted form of tmuxSession
+  set windowTitle to item 2 of argv
+  set attachCommand to item 3 of argv
 
   tell application id "com.googlecode.iterm2"
     activate
     set newWindow to (create window with default profile)
     set newSession to current session of newWindow
-    tell newSession to write text attachCmd
+    tell newSession to write text attachCommand
     try
       set name of newSession to windowTitle
     end try

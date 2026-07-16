@@ -19,16 +19,10 @@ terminal_window_exists() {
 terminal_open_session() {
   local session="$1"
   local title="$2"
-  local escaped_working_dir
-  local escaped_tmux_socket
-  local escaped_session
-
-  escaped_working_dir="$(printf '%q' "$WORKING_DIR")"
-  escaped_tmux_socket="$(printf '%q' "$TMUX_SOCKET")"
-  escaped_session="$(printf '%q' "$session")"
+  local attach_command="$4"
 
   wt.exe -w new --title "$title" wsl.exe -e bash -lc \
-    "cd $escaped_working_dir && exec tmux -S $escaped_tmux_socket attach-session -t $escaped_session"
+    "$attach_command"
 }
 
 terminal_close_window() {
