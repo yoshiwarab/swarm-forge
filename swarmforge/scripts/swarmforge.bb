@@ -76,10 +76,7 @@
 
 (defn detect-tmux-base-indexes [ctx]
   (let [runtime (tmux/detect-base-indexes (:tmux-runtime ctx))]
-    (assoc ctx
-           :tmux-runtime runtime
-           :tmux-window-base-index (:window-base-index runtime)
-           :tmux-pane-base-index (:pane-base-index runtime))))
+    (assoc ctx :tmux-runtime runtime)))
 
 (defn ensure-in-file! [file pattern]
   (fs/create-dirs (fs/parent file))
@@ -462,9 +459,7 @@
      :tmux-socket-dir tmux-socket-dir
      :tmux-socket tmux-socket
      :tmux-runtime tmux-runtime
-     :tmux-socket-file (fs/path state-dir "tmux-socket")
-     :tmux-window-base-index 0
-     :tmux-pane-base-index 0}))
+     :tmux-socket-file (fs/path state-dir "tmux-socket")}))
 
 (defn prepare-ctx [ctx]
   (-> ctx
@@ -546,7 +541,8 @@
                  :window-base-index 0
                  :pane-base-index 0}
         ctx (detect-tmux-base-indexes {:tmux-runtime runtime})]
-    (println (:tmux-window-base-index ctx) (:tmux-pane-base-index ctx))))
+    (println (get-in ctx [:tmux-runtime :window-base-index])
+             (get-in ctx [:tmux-runtime :pane-base-index]))))
 
 (defn test-launch-command! [root agent & [extra-args]]
   (let [ctx (assoc (context root) :terminal-backend "none")

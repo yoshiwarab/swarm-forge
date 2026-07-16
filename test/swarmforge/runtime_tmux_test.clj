@@ -43,11 +43,11 @@
       (tmux/send-line! {:socket "/tmp/runtime.sock"}
                        "swarmforge-coder"
                        "mail with 'quotes' and spaces"))
-    (is (= [["tmux" "-S" "/tmp/runtime.sock" "send-keys" "-t"
+    (is (= [[{:continue true} "tmux" "-S" "/tmp/runtime.sock" "send-keys" "-t"
              "swarmforge-coder" "-l" "mail with 'quotes' and spaces"]
-            ["tmux" "-S" "/tmp/runtime.sock" "send-keys" "-t"
+            [{:continue true} "tmux" "-S" "/tmp/runtime.sock" "send-keys" "-t"
              "swarmforge-coder" "C-m"]
-            ["tmux" "-S" "/tmp/runtime.sock" "send-keys" "-t"
+            [{:continue true} "tmux" "-S" "/tmp/runtime.sock" "send-keys" "-t"
              "swarmforge-coder" "C-j"]]
            @commands))
     (is (= [150 50] @sleeps))))
@@ -72,4 +72,34 @@
              "show-options" "-gqv" "base-index"]
             [{:continue true} "tmux" "-S" "/tmp/runtime.sock"
              "show-options" "-gwqv" "pane-base-index"]]
+           @commands))))
+
+(deftest tmux-runtime-checks-and-lists-roles
+  (let [commands (atom [])
+        run! (fn [& args]
+               (swap! commands conj (vec args))
+               (if (= "list-sessions" (nth args 4 nil))
+                 {:exit 0 :out "swarmforge-coder\nswarmforge-cleaner\n" :err ""}
+                 {:exit 0 :out "" :err ""}))
+        runtime {:socket "/tmp/runtime.sock"}]
+    (binding [tmux/*run-process* run!]
+      (is (true? (tmux/role-alive? runtime "swarmforge-coder")))
+      (is (= ["swarmforge-coder" "swarmforge-cleaner"]
+             (tmux/list-roles runtime))))
+    (is (= [[{:continue true} "tmux" "-S" "/tmp/runtime.sock"
+             "has-session" "-t" "swarmforge-coder"]
+            [{:continue true} "tmux" "-S" "/tmp/runtime.sock"
+             "list-sessions" "-F" "#{session_name}"]]
+           @commands))))
+
+(deftest tmux-runtime-attaches-with-inherited-terminal-streams
+  (let [commands (atom [])
+        run! (fn [& args]
+               (swap! commands conj (vec args))
+               {:exit 0 :out "" :err ""})]
+    (binding [tmux/*run-process* run!]
+      (tmux/attach! {:socket "/tmp/runtime.sock"} "swarmforge-coder"))
+    (is (= [[{:in :inherit :out :inherit :err :inherit}
+             "tmux" "-S" "/tmp/runtime.sock"
+             "attach-session" "-t" "swarmforge-coder"]]
            @commands))))

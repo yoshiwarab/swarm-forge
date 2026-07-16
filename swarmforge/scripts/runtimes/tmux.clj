@@ -72,11 +72,11 @@
         (agent-target runtime session window) command "Enter"))
 
 (defn send-line! [{:keys [socket]} session text]
-  (let [send-text (run! "tmux" "-S" socket "send-keys" "-t" session "-l" text)
+  (let [send-text (run {:continue true} "tmux" "-S" socket "send-keys" "-t" session "-l" text)
         _ (*sleep* 150)
-        send-carriage-return (run! "tmux" "-S" socket "send-keys" "-t" session "C-m")
+        send-carriage-return (run {:continue true} "tmux" "-S" socket "send-keys" "-t" session "C-m")
         _ (*sleep* 50)
-        send-line-feed (run! "tmux" "-S" socket "send-keys" "-t" session "C-j")]
+        send-line-feed (run {:continue true} "tmux" "-S" socket "send-keys" "-t" session "C-j")]
     (doseq [[message result] [["tmux send text failed" send-text]
                               ["tmux send carriage return failed" send-carriage-return]
                               ["tmux send line feed failed" send-line-feed]]]
