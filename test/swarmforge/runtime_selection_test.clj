@@ -47,8 +47,14 @@
                                     :per-role per-role-adapter}]
         (runtime/start! integrated-root {:kind :integrated})
         (runtime/start! per-role-root {:kind :per-role})
-        (is (= :integrated (runtime/presentation-mode integrated-root)))
-        (is (= :per-role (runtime/presentation-mode per-role-root))))
+        (is (= {:mode :integrated
+                :rows [{:role nil :session "" :display-name "Runtime"}]
+                :watchdog? false}
+               (runtime/presentation-plan integrated-root [{:role "coder"}])))
+        (is (= {:mode :per-role
+                :rows [{:role "coder"}]
+                :watchdog? true}
+               (runtime/presentation-plan per-role-root [{:role "coder"}]))))
       (finally
         (fs/delete-tree integrated-root)
         (fs/delete-tree per-role-root)))))
@@ -69,5 +75,49 @@
       (is (thrown-with-msg? clojure.lang.ExceptionInfo
                             #"Unsupported runtime state version 99"
                             (runtime/read-state root)))
+      (finally
+        (fs/delete-tree root)))))
+
+(deftest default-and-explicit-tmux-selection-write-equivalent-state
+  (let [root (tmp-dir)]
+    (try
+      (binding [runtime/*adapters* {:tmux fake/adapter}
+                runtime/*getenv* (constantly nil)]
+        (runtime/start! root {})
+        (let [default-state (runtime/read-state root)]
+          (runtime/start! root {:kind :tmux})
+          (is (= default-state (runtime/read-state root)))))
+      (finally
+        (fs/delete-tree root)))))
+
+(deftest runtime-restart-stops-recorded-roles-before-replacing-state
+  (let [root (tmp-dir)]
+    (try
+      (fake/reset!)
+      (binding [runtime/*adapters* {:fake fake/adapter}]
+        (runtime/start! root {:kind :fake})
+        (runtime/start-role! root {:role "coder"} "run coder")
+        (runtime/start! root {:kind :fake}))
+      (is (some #{[:stop ["coder"]]} (fake/operations)))
+      (is (= {} (:roles (runtime/read-state root))))
+      (finally
+        (fs/delete-tree root)))))
+
+(deftest failed-role-launch-rolls-back-runtime-and-state
+  (let [root (tmp-dir)
+        stopped (atom [])
+        failing-adapter
+        (assoc fake/adapter
+               :launch-role! (fn [_root _state _handle _command]
+                               (throw (ex-info "launch failed" {})))
+               :stop-role! (fn [_root _state handle]
+                             (swap! stopped conj handle)))]
+    (try
+      (binding [runtime/*adapters* {:failing failing-adapter}]
+        (runtime/start! root {:kind :failing})
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"launch failed"
+                              (runtime/start-role! root {:role "coder"} "run coder")))
+        (is (= [{:role "coder"}] @stopped))
+        (is (= {} (:roles (runtime/read-state root)))))
       (finally
         (fs/delete-tree root)))))

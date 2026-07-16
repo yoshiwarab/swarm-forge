@@ -388,10 +388,8 @@
       (when (terminal-call-ok? ctx "terminal_backend_tracks_windows")
         (spit (str (:window-ids-file ctx)) "")
         (spit (str (:window-state-file ctx)) ""))
-      (let [mode (runtime/presentation-mode (:working-dir ctx))
-            presentation-rows (if (= :integrated mode)
-                                [{:role nil :session "" :display-name "Runtime"}]
-                                (:roles ctx))]
+      (let [{:keys [rows watchdog?]} (runtime/presentation-plan (:working-dir ctx) (:roles ctx))
+            presentation-rows rows]
        (loop [rows presentation-rows
              index 0
              previous-window-id ""]
@@ -409,7 +407,7 @@
                       :append true)
                 (recur (next rows) (inc index) window-id))
               (recur (next rows) (inc index) previous-window-id)))))
-      (if (and (= :per-role mode) (terminal-call-ok? ctx "terminal_backend_tracks_windows"))
+      (if (and watchdog? (terminal-call-ok? ctx "terminal_backend_tracks_windows"))
         (process/process [(str (fs/path (:script-dir ctx) "swarm-window-watchdog.sh"))
                           (str (:window-state-file ctx))
                           (str (:window-ids-file ctx))
@@ -456,8 +454,8 @@
 
 (defn test-parse! [root]
   (let [ctx (prepare-ctx (context root))]
+    (runtime/selected-kind {})
     (prepare-workspace! ctx)
-    (runtime/start! (:working-dir ctx) {})
     (doseq [row (:roles ctx)]
       (println (str (:role row) " " (:display-name row) " " (:worktree-path row) " "
                     (:receive-mode row)

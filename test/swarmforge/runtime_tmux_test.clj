@@ -1,5 +1,6 @@
 (ns swarmforge.runtime-tmux-test
-  (:require [clojure.test :refer [deftest is testing]]
+  (:require [clojure.string :as str]
+            [clojure.test :refer [deftest is testing]]
             [runtimes.tmux :as tmux]))
 
 (deftest tmux-runtime-constructs-role-lifecycle-commands
@@ -25,6 +26,11 @@
             [{:continue true} "tmux" "-S" "/tmp/swarm forge/runtime.sock"
              "kill-session" "-t" "swarmforge-coder"]]
            @commands))))
+
+(deftest tmux-runtime-uses-portable-project-specific-socket
+  (let [runtime (tmux/runtime "/tmp/project")]
+    (is (str/starts-with? (:socket runtime) "/tmp/swarmforge-"))
+    (is (not (str/starts-with? (:socket runtime) "/private/tmp/")))))
 
 (deftest tmux-runtime-constructs-opaque-attach-command
   (is (= "cd '/tmp/project'\"'\"'s files' && exec tmux -S '/tmp/swarm forge/runtime.sock' attach-session -t 'swarmforge-coder'"

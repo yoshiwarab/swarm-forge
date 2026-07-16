@@ -116,15 +116,23 @@
                (spit (str (fs/path project-root ".swarmforge" "tmux-socket"))
                      (str (:socket runtime) "\n"))
                (:socket runtime)))
-   :start-role! (fn [project-root state role-spec command]
-                  (let [runtime (detect-base-indexes (runtime-from-state project-root state))
-                        session (:session role-spec)
-                        window (:display-name role-spec)]
-                    (when (role-alive? runtime session)
-                      (stop-role! runtime session))
-                    (create-role! runtime session window "swarm")
-                    (send-command! runtime session window command)
-                    {:session session :window window}))
+   :prepare-role! (fn [project-root state role-spec]
+                    (let [runtime (detect-base-indexes (runtime-from-state project-root state))
+                          session (:session role-spec)
+                          window (:display-name role-spec)]
+                      (when (role-alive? runtime session)
+                        (stop-role! runtime session))
+                      (try
+                        (create-role! runtime session window "swarm")
+                        {:session session :window window}
+                        (catch Exception error
+                          (stop-role! runtime session)
+                          (throw error)))))
+   :launch-role! (fn [project-root state handle command]
+                   (let [runtime (detect-base-indexes (runtime-from-state project-root state))]
+                     (send-command! runtime (:session handle) (:window handle) command)))
+   :stop-role! (fn [project-root state handle]
+                 (stop-role! (runtime-from-state project-root state) (:session handle)))
    :role-alive? (fn [project-root state handle]
                   (role-alive? (runtime-from-state project-root state) (:session handle)))
    :send-line! (fn [project-root state handle text]

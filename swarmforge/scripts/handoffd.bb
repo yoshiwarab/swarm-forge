@@ -153,20 +153,27 @@
         (Thread/sleep step)
         (recur (- remaining step))))))
 
+(defn runtime-ready? [roles]
+  (try
+    (let [started-roles (set (keys (:roles (runtime/read-state project-root))))]
+      (every? started-roles (keys roles)))
+    (catch Exception _ false)))
+
 (defn poll-once! []
   (when-not (should-stop?)
     (let [roles (load-roles)]
-      (doseq [[role role-info] roles
-              path (or (outbox-files role-info) [])
-              :while (not (should-stop?))]
-        (try
-          (deliver! roles role path)
-          (catch Exception e
-            (log! "error" (str path) (.getMessage e))
-            (try
-              (fail! path (.getMessage e))
-              (catch Exception nested
-                (log! "failed-to-archive" (str path) (.getMessage nested))))))))))
+      (when (runtime-ready? roles)
+        (doseq [[role role-info] roles
+                path (or (outbox-files role-info) [])
+                :while (not (should-stop?))]
+          (try
+            (deliver! roles role path)
+            (catch Exception e
+              (log! "error" (str path) (.getMessage e))
+              (try
+                (fail! path (.getMessage e))
+                (catch Exception nested
+                  (log! "failed-to-archive" (str path) (.getMessage nested)))))))))))
 
 (defn shutdown! []
   (reset! stopping-flag true)

@@ -15,9 +15,11 @@
   {:start! (fn [project-root _options]
              (record! :start (str project-root))
              "fake-instance")
-   :start-role! (fn [_project-root _state role-spec command]
-                  (record! :start-role (:role role-spec) command)
-                  {:role (:role role-spec)})
+   :prepare-role! (fn [_project-root _state role-spec]
+                    {:role (:role role-spec)})
+   :launch-role! (fn [_project-root _state handle command]
+                   (record! :start-role (:role handle) command))
+   :stop-role! (fn [_project-root _state _handle])
    :role-alive? (fn [_project-root _state handle]
                   (record! :role-alive (:role handle))
                   true)

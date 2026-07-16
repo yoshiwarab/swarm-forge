@@ -6,6 +6,7 @@
 
 (def state-version 1)
 (def ^:dynamic *adapters* {:tmux tmux/adapter})
+(def ^:dynamic *getenv* #(System/getenv %))
 
 (defn- project-root [root]
   (fs/absolutize (fs/path root)))
@@ -14,7 +15,7 @@
   (fs/path (project-root root) ".swarmforge" "runtime.edn"))
 
 (defn selected-kind [options]
-  (let [raw (or (:kind options) (System/getenv "SWARMFORGE_RUNTIME") "tmux")
+  (let [raw (or (:kind options) (*getenv* "SWARMFORGE_RUNTIME") "tmux")
         kind (keyword (str/lower-case (name raw)))]
     (when-not (contains? *adapters* kind)
       (throw (ex-info (str "Unsupported SwarmForge runtime '" (name kind)
@@ -54,8 +55,13 @@
 (defn start! [root options]
   (let [root (project-root root)
         kind (selected-kind options)
-        adapter (get *adapters* kind)
-        instance ((:start! adapter) root options)]
+        selected-adapter (get *adapters* kind)
+        path (state-file root)
+        previous-state (when (fs/exists? path) (read-state root))
+        _ (when previous-state
+            ((:stop! (adapter previous-state))
+             root previous-state (vec (vals (:roles previous-state)))))
+        instance ((:start! selected-adapter) root options)]
     (write-state! root {:version state-version
                         :kind kind
                         :instance instance
@@ -64,10 +70,25 @@
 (defn start-role! [root role-spec command]
   (let [root (project-root root)
         state (read-state root)
-        handle ((:start-role! (adapter state)) root state role-spec command)
-        next-state (assoc-in state [:roles (:role role-spec)] handle)]
-    (write-state! root next-state)
-    handle))
+        selected-adapter (adapter state)
+        role (:role role-spec)
+        handle (atom nil)]
+    (try
+      (let [prepared ((:prepare-role! selected-adapter) root state role-spec)
+            next-state (assoc-in state [:roles role] prepared)]
+        (reset! handle prepared)
+        (write-state! root next-state)
+        ((:launch-role! selected-adapter) root next-state prepared command)
+        prepared)
+      (catch Exception error
+        (when @handle
+          (try
+            ((:stop-role! selected-adapter) root state @handle)
+            (catch Exception _ nil))
+          (try
+            (write-state! root (update state :roles dissoc role))
+            (catch Exception _ nil)))
+        (throw error)))))
 
 (defn- role-handle [state role]
   (or (get-in state [:roles role])
@@ -98,3 +119,11 @@
   (let [root (project-root root)
         state (read-state root)]
     ((:presentation-mode (adapter state)) root state)))
+
+(defn presentation-plan [root roles]
+  (let [mode (presentation-mode root)]
+    {:mode mode
+     :rows (if (= :integrated mode)
+             [{:role nil :session "" :display-name "Runtime"}]
+             roles)
+     :watchdog? (= :per-role mode)}))
