@@ -1,0 +1,129 @@
+(ns swarmforge.runtime-herdr-test
+  (:require [babashka.fs :as fs]
+            [clojure.string :as str]
+            [clojure.test :refer [deftest is testing]]
+            [runtimes.herdr :as herdr]
+            [swarm-runtime :as runtime]))
+
+(def created-json
+  "{\"result\":{\"root_pane\":{\"pane_id\":\"w1:p1\",\"terminal_id\":\"term_1\",\"workspace_id\":\"w1\"},\"workspace\":{\"label\":\"coder\",\"workspace_id\":\"w1\"}}}")
+
+(deftest herdr-runtime-constructs-explicitly-scoped-role-commands
+  (let [commands (atom [])
+        list-calls (atom 0)
+        run! (fn [& args]
+               (swap! commands conj (vec args))
+               (cond
+                 (= "--version" (last args)) {:exit 0 :out "herdr 0.7.4\n" :err ""}
+                 (= "list" (last args)) (if (= 1 (swap! list-calls inc))
+                                          {:exit 1 :out "" :err "not running"}
+                                          {:exit 0 :out "{\"result\":{\"workspaces\":[]}}" :err ""})
+                 (= "create" (some #{"create"} args)) {:exit 0 :out created-json :err ""}
+                 :else {:exit 0 :out "{}" :err ""}))
+        spawn! (fn [& args]
+                 (swap! commands conj (vec args))
+                 :server)]
+    (binding [herdr/*run-process* run!
+              herdr/*start-process* spawn!
+              herdr/*sleep* (constantly nil)]
+      (is (= "swarmforge-305419896"
+             (herdr/start-session! "/tmp/project" "swarmforge-305419896")))
+      (let [handle (herdr/create-role! "/tmp/project" "swarmforge-305419896"
+                                       {:role "coder" :display-name "Coder"
+                                        :worktree-path "/tmp/project/coder"})]
+        (is (= {:workspace-id "w1" :pane-id "w1:p1" :terminal-id "term_1"}
+               handle))
+        (herdr/launch-role! "swarmforge-305419896" handle "run coder")
+        (herdr/send-line! "swarmforge-305419896" handle "wake up")
+        (is (herdr/role-alive? "swarmforge-305419896" handle))
+        (herdr/stop-role! "swarmforge-305419896" handle)))
+    (let [commands (mapv #(if (map? (first %)) (subvec % 1) %) @commands)]
+      (is (every? (fn [command]
+                    (or (= ["herdr" "--version"] command)
+                        (and (= "herdr" (first command))
+                             (= ["--session" "swarmforge-305419896"]
+                                (subvec command 1 3)))))
+                  commands))
+      (is (some #{["herdr" "--session" "swarmforge-305419896"
+                   "pane" "run" "w1:p1" "wake up"]}
+                commands)))))
+
+(deftest herdr-runtime-builds-integrated-and-direct-attach-commands
+  (let [runtime {:project-root "/tmp/project's files"
+                 :session "swarmforge-42"}]
+    (is (= "cd '/tmp/project'\"'\"'s files' && exec herdr --session 'swarmforge-42'"
+           (herdr/attach-command runtime nil)))
+    (is (= "cd '/tmp/project'\"'\"'s files' && exec herdr --session 'swarmforge-42' terminal attach 'term_1'"
+           (herdr/attach-command runtime {:terminal-id "term_1"})))))
+
+(deftest herdr-runtime-rejects-old-versions-and-malformed-create-responses
+  (testing "minimum tested version"
+    (binding [herdr/*run-process* (fn [& _] {:exit 0 :out "herdr 0.7.3" :err ""})]
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"0.7.4 or newer"
+                            (herdr/check-version!)))))
+  (testing "required identifiers"
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"workspace identifiers"
+                          (herdr/parse-created-workspace "{\"result\":{}}")))))
+
+(deftest herdr-runtime-propagates-cleanup-failures
+  (binding [herdr/*run-process* (fn [& _] {:exit 1 :out "" :err "stop failed"})]
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"workspace close"
+                          (herdr/stop-role! "swarmforge-1" {:workspace-id "w1"})))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"session stop"
+                          ((:stop! herdr/adapter) "/tmp/project"
+                           {:instance "swarmforge-1"} [])))))
+
+(deftest failed-herdr-startup-terminates-the-spawned-server
+  (let [stopped (atom [])
+        fake-process :server-process]
+    (binding [herdr/*run-process* (fn [& args]
+                                   (if (= "--version" (last args))
+                                     {:exit 0 :out "herdr 0.7.4" :err ""}
+                                     {:exit 1 :out "" :err "not ready"}))
+              herdr/*start-process* (fn [& _] fake-process)
+              herdr/*stop-process* #(swap! stopped conj %)
+              herdr/*sleep* (constantly nil)]
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"did not become ready"
+                            (herdr/start-session! "/tmp/project" "swarmforge-1"))))
+    (is (= [fake-process] @stopped))))
+
+(deftest herdr-runtime-uses-project-specific-stable-session-names
+  (let [first-name (herdr/session-name "/tmp/one")
+        same-name (herdr/session-name "/tmp/one")
+        other-name (herdr/session-name "/tmp/two")]
+    (is (= first-name same-name))
+    (is (not= first-name other-name))
+    (is (str/starts-with? first-name "swarmforge-"))))
+
+(deftest real-herdr-runtime-lifecycle
+  (if-not (= "1" (System/getenv "SWARMFORGE_RUN_HERDR_TESTS"))
+    (is true "Set SWARMFORGE_RUN_HERDR_TESTS=1 to exercise the installed Herdr binary")
+    (let [first-root (fs/create-temp-dir {:prefix "swarmforge-herdr-real-a."})
+          second-root (fs/create-temp-dir {:prefix "swarmforge-herdr-real-b."})]
+      (try
+        (runtime/start! first-root {:kind :herdr})
+        (runtime/start! second-root {:kind :herdr})
+        (is (not= (:instance (runtime/read-state first-root))
+                  (:instance (runtime/read-state second-root))))
+        (runtime/start-role! first-root
+                             {:role "coder" :display-name "Coder"
+                              :worktree-path first-root}
+                             "printf 'swarmforge-herdr-real-ok\\n'")
+        (Thread/sleep 250)
+        (is (runtime/role-alive? first-root "coder")
+            "the pane remains alive after its foreground command exits")
+        (let [wakeup-file (fs/path first-root "wakeup-ok")]
+          (runtime/send-line! first-root "coder" (str "touch " wakeup-file))
+          (Thread/sleep 250)
+          (is (fs/exists? wakeup-file)))
+        (is (str/includes? (runtime/attach-command first-root nil) "--session"))
+        (is (str/includes? (runtime/attach-command first-root "coder") "terminal attach"))
+        (finally
+          (doseq [root [first-root second-root]]
+            (runtime/stop! root)
+            (is (not (zero? (:exit (herdr/*run-process*
+                                    {:continue true} "herdr" "--session"
+                                    (:instance (runtime/read-state root))
+                                    "workspace" "list"))))
+                "cleanup leaves no running named session")
+            (fs/delete-tree root)))))))

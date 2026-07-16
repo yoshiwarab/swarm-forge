@@ -1,6 +1,7 @@
 #!/usr/bin/env bb
 
 (load-file (str (.getParent (java.io.File. *file*)) "/runtimes/tmux.clj"))
+(load-file (str (.getParent (java.io.File. *file*)) "/runtimes/herdr.clj"))
 (load-file (str (.getParent (java.io.File. *file*)) "/swarm_runtime.clj"))
 
 (ns handoffd

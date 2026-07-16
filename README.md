@@ -255,11 +255,14 @@ SwarmForge uses a project-specific tmux socket recorded in `.swarmforge/tmux-soc
 
 ## Runtime Selection
 
-SwarmForge selects its persistent terminal runtime independently from its terminal-emulator backend. The runtime is selected with `SWARMFORGE_RUNTIME`; tmux is currently the only available runtime and remains the default:
+SwarmForge selects its persistent terminal runtime independently from its terminal-emulator backend. The runtime is selected with `SWARMFORGE_RUNTIME`; tmux remains the default:
 
 ```sh
 SWARMFORGE_RUNTIME=tmux ./swarm
+SWARMFORGE_RUNTIME=herdr ./swarm
 ```
+
+The Herdr runtime requires Herdr 0.7.4 or newer. Install Herdr separately; SwarmForge never installs or updates it. Herdr mode creates one project-specific named session and one workspace per role, then opens Herdr's integrated view. Detaching with Herdr's `Ctrl-b q` leaves the agents, handoff daemon, and sleep inhibitor running. Use `./close-swarm` for explicit cleanup. An agent exiting does not close its workspace; for Herdr, role liveness means that the managed pane still exists.
 
 Runtime state is recorded atomically in the versioned `.swarmforge/runtime.edn` descriptor. Orchestration code addresses logical role names through the shared runtime interface rather than invoking tmux directly. The legacy `.swarmforge/tmux-socket` file is still written for compatibility with helpers from already-running tmux swarms.
 

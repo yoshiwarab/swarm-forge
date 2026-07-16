@@ -124,6 +124,28 @@
       (finally
         (fs/delete-tree root)))))
 
+(deftest failed-role-cleanup-retains-handle-for-later-retry
+  (let [root (tmp-dir)
+        failing-adapter
+        (assoc fake/adapter
+               :launch-role! (fn [_root _state _handle _command]
+                               (throw (ex-info "launch failed" {})))
+               :stop-role! (fn [_root _state _handle]
+                             (throw (ex-info "cleanup failed" {}))))]
+    (try
+      (binding [runtime/*adapters* {:failing failing-adapter}]
+        (runtime/start! root {:kind :failing})
+        (let [error (try
+                      (runtime/start-role! root {:role "coder"} "run coder")
+                      nil
+                      (catch Exception error error))]
+          (is (some? error))
+          (is (= "cleanup failed" (-> error ex-data :cleanup-error ex-message))))
+        (is (= {:status :cleanup-failed :handle {:role "coder"}}
+               (get-in (runtime/read-state root) [:roles "coder"]))))
+      (finally
+        (fs/delete-tree root)))))
+
 (deftest failed-runtime-replacement-leaves-no-stale-descriptor
   (let [root (tmp-dir)
         failing-adapter (assoc fake/adapter

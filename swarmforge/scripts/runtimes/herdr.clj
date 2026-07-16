@@ -1,0 +1,141 @@
+(ns runtimes.herdr
+  (:require [babashka.fs :as fs]
+            [babashka.process :as process]
+            [cheshire.core :as json]
+            [clojure.string :as str]))
+
+(def minimum-version [0 7 4])
+(def ^:dynamic *run-process* process/sh)
+(def ^:dynamic *start-process*
+  (fn [& args]
+    (process/process (vec args) {:out :inherit :err :inherit})))
+(def ^:dynamic *stop-process* process/destroy-tree)
+(def ^:dynamic *sleep* #(Thread/sleep %))
+
+(defn- sq [value]
+  (str "'" (str/replace (str value) #"'" "'\"'\"'") "'"))
+
+(defn session-name [project-root]
+  (let [root (str (fs/absolutize (fs/path project-root)))
+        crc (java.util.zip.CRC32.)]
+    (.update crc (.getBytes root java.nio.charset.StandardCharsets/UTF_8))
+    (str "swarmforge-" (.getValue crc))))
+
+(defn- version-parts [output]
+  (when-let [[_ major minor patch] (re-find #"(\d+)\.(\d+)\.(\d+)" output)]
+    (mapv parse-long [major minor patch])))
+
+(defn check-version! []
+  (let [result (*run-process* {:continue true} "herdr" "--version")
+        installed (version-parts (str (:out result) (:err result)))]
+    (when-not (and (zero? (:exit result)) installed
+                   (not (neg? (compare installed minimum-version))))
+      (throw (ex-info "The Herdr runtime requires Herdr 0.7.4 or newer"
+                      {:minimum minimum-version :installed installed})))
+    installed))
+
+(defn- scoped-args [session & args]
+  (concat ["herdr" "--session" session] args))
+
+(defn- run-scoped [session & args]
+  (apply *run-process* (concat [{:continue true}] (apply scoped-args session args))))
+
+(defn- run-scoped! [session & args]
+  (let [result (apply run-scoped session args)]
+    (when-not (zero? (:exit result))
+      (throw (ex-info (str "Herdr command failed: " (str/join " " args))
+                      {:args (vec args) :result result})))
+    result))
+
+(defn- parsed [result]
+  (json/parse-string (:out result) true))
+
+(defn- server-ready? [session]
+  (zero? (:exit (run-scoped session "workspace" "list"))))
+
+(defn start-session! [project-root session]
+  (check-version!)
+  (when-not (server-ready? session)
+    (let [server-process (apply *start-process* (scoped-args session "server"))]
+      (try
+        (loop [attempt 0]
+          (when-not (server-ready? session)
+            (when (>= attempt 49)
+              (throw (ex-info "Herdr named session did not become ready"
+                              {:session session :project-root (str project-root)})))
+            (*sleep* 100)
+            (recur (inc attempt))))
+        (catch Exception error
+          (run-scoped session "session" "stop" session "--json")
+          (*stop-process* server-process)
+          (throw error)))))
+  session)
+
+(defn parse-created-workspace [output]
+  (let [root-pane (get-in (json/parse-string output true) [:result :root_pane])
+        handle {:workspace-id (:workspace_id root-pane)
+                :pane-id (:pane_id root-pane)
+                :terminal-id (:terminal_id root-pane)}]
+    (when-not (every? (comp some? handle) [:workspace-id :pane-id :terminal-id])
+      (throw (ex-info "Herdr did not return the required workspace identifiers"
+                      {:output output})))
+    handle))
+
+(defn- workspaces [session]
+  (get-in (parsed (run-scoped! session "workspace" "list"))
+          [:result :workspaces]))
+
+(defn stop-role! [session handle]
+  (run-scoped! session "workspace" "close" (:workspace-id handle))
+  nil)
+
+(defn create-role! [project-root session role-spec]
+  (let [label (:role role-spec)
+        cwd (str (or (:worktree-path role-spec) project-root))]
+    (doseq [workspace (filter #(= label (:label %)) (workspaces session))]
+      (run-scoped! session "workspace" "close" (:workspace_id workspace)))
+    (-> (run-scoped! session "workspace" "create"
+                     "--cwd" cwd "--label" label "--no-focus")
+        :out
+        parse-created-workspace)))
+
+(defn launch-role! [session handle command]
+  (run-scoped! session "pane" "run" (:pane-id handle) command)
+  nil)
+
+(defn role-alive? [session handle]
+  (zero? (:exit (run-scoped session "pane" "get" (:pane-id handle)))))
+
+(defn send-line! [session handle text]
+  (run-scoped! session "pane" "run" (:pane-id handle) text)
+  nil)
+
+(defn attach-command [{:keys [project-root session]} handle]
+  (str "cd " (sq project-root) " && exec herdr --session " (sq session)
+       (when handle
+         (str " terminal attach " (sq (:terminal-id handle))))))
+
+(defn- runtime-from-state [project-root state]
+  {:project-root (fs/absolutize (fs/path project-root))
+   :session (:instance state)})
+
+(def adapter
+  {:start! (fn [project-root _options]
+             (let [session (session-name project-root)]
+               (start-session! project-root session)))
+   :prepare-role! (fn [project-root state role-spec]
+                    (create-role! project-root (:instance state) role-spec))
+   :launch-role! (fn [_project-root state handle command]
+                   (launch-role! (:instance state) handle command))
+   :stop-role! (fn [_project-root state handle]
+                 (stop-role! (:instance state) handle))
+   :role-alive? (fn [_project-root state handle]
+                  (role-alive? (:instance state) handle))
+   :send-line! (fn [_project-root state handle text]
+                 (send-line! (:instance state) handle text))
+   :attach-command (fn [project-root state handle]
+                     (attach-command (runtime-from-state project-root state) handle))
+   :stop! (fn [_project-root state _handles]
+            (run-scoped! (:instance state) "session" "stop" (:instance state) "--json")
+            nil)
+   :presentation-mode (fn [_project-root _state] :integrated)})

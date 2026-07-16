@@ -2,10 +2,11 @@
   (:require [babashka.fs :as fs]
             [clojure.edn :as edn]
             [clojure.string :as str]
+            [runtimes.herdr :as herdr]
             [runtimes.tmux :as tmux]))
 
 (def state-version 1)
-(def ^:dynamic *adapters* {:tmux tmux/adapter})
+(def ^:dynamic *adapters* {:tmux tmux/adapter :herdr herdr/adapter})
 (def ^:dynamic *getenv* #(System/getenv %))
 
 (defn- project-root [root]
@@ -97,12 +98,18 @@
         prepared)
       (catch Exception error
         (when @handle
-          (try
-            ((:stop-role! selected-adapter) root state @handle)
-            (catch Exception _ nil))
-          (try
-            (write-state! root (update state :roles dissoc role))
-            (catch Exception _ nil)))
+          (if-let [cleanup-error (try
+                                   ((:stop-role! selected-adapter) root state @handle)
+                                   nil
+                                   (catch Exception cleanup-error cleanup-error))]
+            (do
+              (write-state! root
+                            (assoc-in state [:roles role]
+                                      {:status :cleanup-failed :handle @handle}))
+              (throw (ex-info (.getMessage error)
+                              (assoc (ex-data error) :cleanup-error cleanup-error)
+                              error)))
+            (write-state! root (update state :roles dissoc role))))
         (throw error)))))
 
 (defn- role-handle [state role]

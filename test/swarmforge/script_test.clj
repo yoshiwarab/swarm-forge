@@ -154,7 +154,7 @@
                         (script "swarmforge.bb") "--test-parse" (str root))]
         (is (not= 0 (:exit result)))
         (is (str/includes? (:err result) "Unsupported SwarmForge runtime 'unknown'"))
-        (is (str/includes? (:err result) "Supported runtimes: tmux")))
+        (is (str/includes? (:err result) "Supported runtimes: herdr, tmux")))
       (finally
         (fs/delete-tree root)))))
 
@@ -329,6 +329,23 @@
                         (str ids-file))]
         (is (= 0 (:exit result)))
         (is (= "" (:err result))))
+      (finally
+        (fs/delete-tree root)))))
+
+(deftest swarm-cleanup-reports-descriptor-runtime-stop-failure
+  (let [root (tmp-dir)
+        ids-file (fs/path root ".swarmforge/window-ids")]
+    (try
+      (write-file ids-file "")
+      (write-file (fs/path root ".swarmforge/runtime.edn")
+                  "{:version 1 :kind :missing :instance \"x\" :roles {}}\n")
+      (let [result (run {:dir root :ok? false
+                         :env {"SWARMFORGE_TERMINAL_BACKEND" "none"}}
+                        (str (fs/path scripts-dir "swarm-cleanup.sh"))
+                        (str root)
+                        (str ids-file))]
+        (is (not= 0 (:exit result)))
+        (is (str/includes? (:err result) "Failed to stop the SwarmForge runtime")))
       (finally
         (fs/delete-tree root)))))
 

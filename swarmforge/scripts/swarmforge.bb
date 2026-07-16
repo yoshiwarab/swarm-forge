@@ -1,6 +1,7 @@
 #!/usr/bin/env bb
 
 (load-file (str (.getParent (java.io.File. *file*)) "/runtimes/tmux.clj"))
+(load-file (str (.getParent (java.io.File. *file*)) "/runtimes/herdr.clj"))
 (load-file (str (.getParent (java.io.File. *file*)) "/swarm_runtime.clj"))
 
 (ns swarmforge
@@ -308,7 +309,8 @@
                   "codex" (str "codex -C " (sq (str role-worktree)) " " (extra-args-prefix row) "\"$(cat " (sq (str prompt-file)) ")\"")
                   "copilot" (str "copilot -C " (sq (str role-worktree)) " --name " (sq (str "SwarmForge " display)) " " (extra-args-prefix row) "-i \"$(cat " (sq (str prompt-file)) ")\"")
                   "grok" (str "grok --cwd " (sq (str role-worktree)) " " (grok-permission-prefix row) (extra-args-prefix row) "--rules \"$(cat " (sq (str prompt-file)) ")\" --verbatim \"$(cat " (sq (str prompt-file)) ")\"")))
-      (= index 0)
+      (and (= index 0)
+           (= :per-role (runtime/presentation-mode (:working-dir ctx))))
       (str "; exit_code=$?; SWARMFORGE_TERMINAL_BACKEND=" (sq (:terminal-backend ctx))
            " nohup " (sq (str (fs/path (:script-dir ctx) "swarm-cleanup.sh")))
            " " (sq (str (:working-dir ctx)))
@@ -438,7 +440,11 @@
     (do
       (println (str yellow "No terminal backend found; attaching current shell to '" (-> ctx :roles first :session) "' instead." reset))
       (process/sh {:in :inherit :out :inherit :err :inherit}
-                  "zsh" "-lc" (runtime/attach-command (:working-dir ctx) (-> ctx :roles first :role))))))
+                  "zsh" "-lc"
+                  (runtime/attach-command
+                   (:working-dir ctx)
+                   (when (= :per-role (runtime/presentation-mode (:working-dir ctx)))
+                     (-> ctx :roles first :role)))))))
 
 (defn context [working-dir]
   (let [working-dir (fs/absolutize (fs/path working-dir))

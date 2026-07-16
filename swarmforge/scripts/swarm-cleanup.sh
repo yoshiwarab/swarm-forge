@@ -34,8 +34,11 @@ else
   fi
 fi
 
+runtime_stop_failed=0
 if [[ -f "$RUNTIME_ROOT_OR_SOCKET/.swarmforge/runtime.edn" ]]; then
-  bb "$SCRIPT_DIR/swarm-runtime.bb" stop "$RUNTIME_ROOT_OR_SOCKET" 2>/dev/null || true
+  if ! bb "$SCRIPT_DIR/swarm-runtime.bb" stop "$RUNTIME_ROOT_OR_SOCKET"; then
+    runtime_stop_failed=1
+  fi
 else
   bb "$SCRIPT_DIR/swarm-runtime.bb" stop-roles "$RUNTIME_ROOT_OR_SOCKET" "$@" 2>/dev/null || true
 fi
@@ -47,4 +50,9 @@ if [[ -f "$WINDOW_IDS_FILE" ]]; then
     [[ -n "$window_id" ]] || continue
     terminal_close_window "$window_id"
   done < "$WINDOW_IDS_FILE"
+fi
+
+if (( runtime_stop_failed )); then
+  echo "Failed to stop the SwarmForge runtime at $RUNTIME_ROOT_OR_SOCKET." >&2
+  exit 1
 fi
