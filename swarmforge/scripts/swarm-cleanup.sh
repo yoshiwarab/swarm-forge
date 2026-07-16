@@ -2,11 +2,11 @@
 set -euo pipefail
 
 if [[ $# -lt 2 ]]; then
-  echo "Usage: swarm-cleanup.sh <tmux-socket> <window-ids-file> [session ...]" >&2
+  echo "Usage: swarm-cleanup.sh <project-root-or-tmux-socket> <window-ids-file> [legacy-session ...]" >&2
   exit 1
 fi
 
-TMUX_SOCKET="$1"
+RUNTIME_ROOT_OR_SOCKET="$1"
 WINDOW_IDS_FILE="$2"
 TERMINAL_BACKEND="${SWARMFORGE_TERMINAL_BACKEND:-terminal-app}"
 WORKING_DIR="$(cd "$(dirname "$WINDOW_IDS_FILE")/.." && pwd)"
@@ -34,7 +34,11 @@ else
   fi
 fi
 
-bb "$SCRIPT_DIR/swarm-runtime.bb" stop-roles "$TMUX_SOCKET" "$@" 2>/dev/null || true
+if [[ -f "$RUNTIME_ROOT_OR_SOCKET/.swarmforge/runtime.edn" ]]; then
+  bb "$SCRIPT_DIR/swarm-runtime.bb" stop "$RUNTIME_ROOT_OR_SOCKET" 2>/dev/null || true
+else
+  bb "$SCRIPT_DIR/swarm-runtime.bb" stop-roles "$RUNTIME_ROOT_OR_SOCKET" "$@" 2>/dev/null || true
+fi
 
 sleep 1
 

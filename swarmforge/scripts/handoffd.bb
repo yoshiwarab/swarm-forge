@@ -1,12 +1,13 @@
 #!/usr/bin/env bb
 
 (load-file (str (.getParent (java.io.File. *file*)) "/runtimes/tmux.clj"))
+(load-file (str (.getParent (java.io.File. *file*)) "/swarm_runtime.clj"))
 
 (ns handoffd
   (:require [babashka.fs :as fs]
             [clojure.java.io :as io]
             [clojure.string :as str]
-            [runtimes.tmux :as tmux]))
+            [swarm-runtime :as runtime]))
 
 (def poll-ms 1000)
 (def wake-message
@@ -23,7 +24,6 @@
 (def state-dir (fs/path project-root ".swarmforge"))
 (def daemon-dir (fs/path state-dir "daemon"))
 (def roles-file (fs/path state-dir "roles.tsv"))
-(def socket-file (fs/path state-dir "tmux-socket"))
 (def pid-file (fs/path daemon-dir "handoffd.pid"))
 (def stop-file (fs/path daemon-dir "stop"))
 (def log-file (fs/path daemon-dir "handoffd.log"))
@@ -93,10 +93,8 @@
   (fs/path (:worktree-path role-info)
            ".swarmforge" "handoffs" "inbox" "new" filename))
 
-(defn notify! [socket session]
-  (tmux/send-line! (assoc (tmux/runtime project-root) :socket socket)
-                   session
-                   wake-message))
+(defn notify! [role]
+  (runtime/send-line! project-root role wake-message))
 
 (defn move-with-collision [source target-dir]
   (fs/create-dirs target-dir)
@@ -114,7 +112,7 @@
     (spit (str path ".error") (str reason "\n"))
     (move-with-collision path failed-dir)))
 
-(defn deliver! [roles socket sender-role path]
+(defn deliver! [roles sender-role path]
   (let [filename (fs/file-name path)
         message (parse-message path)
         headers (:headers message)
@@ -131,7 +129,7 @@
               (fs/create-dirs (fs/parent target))
               (when-not (fs/exists? target)
                 (spit (str target) (render-message (:headers delivered) (:body delivered))))
-              (notify! socket (:session role-info)))))
+              (notify! recipient))))
         (move-with-collision path
                              (fs/path (get-in roles [sender-role :worktree-path])
                                       ".swarmforge" "handoffs" "sent"))
@@ -157,13 +155,12 @@
 
 (defn poll-once! []
   (when-not (should-stop?)
-    (let [roles (load-roles)
-          socket (str/trim (slurp (str socket-file)))]
+    (let [roles (load-roles)]
       (doseq [[role role-info] roles
               path (or (outbox-files role-info) [])
               :while (not (should-stop?))]
         (try
-          (deliver! roles socket role path)
+          (deliver! roles role path)
           (catch Exception e
             (log! "error" (str path) (.getMessage e))
             (try

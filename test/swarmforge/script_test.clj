@@ -141,7 +141,24 @@
       (finally
         (fs/delete-tree root)))))
 
-(deftest swarmforge-terminal-bridge-preserves-adapter-globals
+(deftest swarmforge-launcher-rejects-unknown-runtime-before-launch
+  (let [root (tmp-dir)]
+    (try
+      (write-file (fs/path root "swarmforge/constitution.prompt") "Read articles.\n")
+      (write-file (fs/path root "swarmforge/swarmforge.conf")
+                  "window coder codex master\n")
+      (write-file (fs/path root "swarmforge/roles/coder.prompt") "coder\n")
+      (let [result (run {:dir root
+                         :ok? false
+                         :env {"SWARMFORGE_RUNTIME" "unknown"}}
+                        (script "swarmforge.bb") "--test-parse" (str root))]
+        (is (not= 0 (:exit result)))
+        (is (str/includes? (:err result) "Unsupported SwarmForge runtime 'unknown'"))
+        (is (str/includes? (:err result) "Supported runtimes: tmux")))
+      (finally
+        (fs/delete-tree root)))))
+
+(deftest swarmforge-terminal-bridge-preserves-opaque-attach-command
   (let [tmp (tmp-dir)
         root (fs/path tmp "project's files")]
     (try
@@ -151,7 +168,7 @@
                        "}\n"))
       (write-file (fs/path root "swarmforge/scripts/terminal-adapters/probe.sh")
                   (str "terminal_open_session() {\n"
-                       "  printf '%s\\n' \"$WORKING_DIR|$TMUX_SOCKET|$1|$2|$3|$4\"\n"
+                       "  printf '%s\\n' \"$WORKING_DIR|$1|$2|$3|$4\"\n"
                        "}\n"))
       (let [result (run {:dir root}
                         (script "swarmforge.bb")

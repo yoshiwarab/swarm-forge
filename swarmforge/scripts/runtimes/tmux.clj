@@ -101,3 +101,39 @@
 (defn attach! [{:keys [socket]} session]
   (run! {:in :inherit :out :inherit :err :inherit}
         "tmux" "-S" socket "attach-session" "-t" session))
+
+(defn- runtime-from-state [project-root state]
+  (assoc (runtime project-root) :socket (:instance state)))
+
+(def adapter
+  {:start! (fn [project-root _options]
+             (let [runtime (runtime project-root)
+                   available? (zero? (:exit (run {:continue true} "tmux" "-V")))]
+               (when-not available?
+                 (throw (ex-info "tmux is required for the tmux runtime" {})))
+               (fs/create-dirs (fs/path project-root ".swarmforge"))
+               (fs/create-dirs (:socket-dir runtime))
+               (spit (str (fs/path project-root ".swarmforge" "tmux-socket"))
+                     (str (:socket runtime) "\n"))
+               (:socket runtime)))
+   :start-role! (fn [project-root state role-spec command]
+                  (let [runtime (detect-base-indexes (runtime-from-state project-root state))
+                        session (:session role-spec)
+                        window (:display-name role-spec)]
+                    (when (role-alive? runtime session)
+                      (stop-role! runtime session))
+                    (create-role! runtime session window "swarm")
+                    (send-command! runtime session window command)
+                    {:session session :window window}))
+   :role-alive? (fn [project-root state handle]
+                  (role-alive? (runtime-from-state project-root state) (:session handle)))
+   :send-line! (fn [project-root state handle text]
+                 (send-line! (runtime-from-state project-root state) (:session handle) text))
+   :attach-command (fn [project-root state handle]
+                     (let [handle (or handle (-> state :roles vals first))]
+                       (attach-command (runtime-from-state project-root state) (:session handle))))
+   :stop! (fn [project-root state handles]
+            (let [runtime (runtime-from-state project-root state)]
+              (doseq [handle handles]
+                (stop-role! runtime (:session handle)))))
+   :presentation-mode (fn [_project-root _state] :per-role)})

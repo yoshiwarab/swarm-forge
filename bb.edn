@@ -4,9 +4,11 @@
         :task (do
                 (require 'clojure.test)
                 (require 'swarmforge.handoff-test)
+                (require 'swarmforge.runtime-selection-test)
                 (require 'swarmforge.runtime-tmux-test)
                 (require 'swarmforge.script-test)
                 (let [{:keys [fail error]} (clojure.test/run-tests 'swarmforge.handoff-test
+                                                                    'swarmforge.runtime-selection-test
                                                                     'swarmforge.runtime-tmux-test
                                                                     'swarmforge.script-test)]
                   (System/exit (+ fail error))))}}}

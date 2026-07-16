@@ -253,6 +253,18 @@ If a window uses `master` as its worktree name, SwarmForge does not create `.wor
 
 SwarmForge uses a project-specific tmux socket recorded in `.swarmforge/tmux-socket`, so each project swarm is isolated from other tmux sessions. It also honors tmux `base-index` and `pane-base-index` settings when launching agents and sending notifications, so configurations that number windows or panes from `1` work without requiring users to change their tmux preferences.
 
+## Runtime Selection
+
+SwarmForge selects its persistent terminal runtime independently from its terminal-emulator backend. The runtime is selected with `SWARMFORGE_RUNTIME`; tmux is currently the only available runtime and remains the default:
+
+```sh
+SWARMFORGE_RUNTIME=tmux ./swarm
+```
+
+Runtime state is recorded atomically in the versioned `.swarmforge/runtime.edn` descriptor. Orchestration code addresses logical role names through the shared runtime interface rather than invoking tmux directly. The legacy `.swarmforge/tmux-socket` file is still written for compatibility with helpers from already-running tmux swarms.
+
+An unknown runtime fails during startup and reports the available values. `SWARMFORGE_TERMINAL` continues to select only the presentation backend, such as Terminal.app, Ghostty, or Windows Terminal.
+
 ## Terminal Behavior
 
 SwarmForge opens trackable terminal windows or tabs through a small terminal backend adapter.

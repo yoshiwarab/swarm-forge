@@ -18,6 +18,7 @@ SOCKET_FILE="$STATE_DIR/tmux-socket"
 SESSIONS_FILE="$STATE_DIR/sessions.tsv"
 WINDOW_IDS_FILE="$STATE_DIR/window-ids"
 WINDOWS_STATE_FILE="$STATE_DIR/windows.tsv"
+RUNTIME_FILE="$STATE_DIR/runtime.edn"
 
 if [[ ! -d "$STATE_DIR" ]]; then
   echo "No SwarmForge swarm found at $PROJECT_ROOT (missing .swarmforge/)." >&2
@@ -33,6 +34,14 @@ elif [[ -x "$PROJECT_ROOT/swarmforge/scripts/swarm-cleanup.sh" ]]; then
 else
   echo "Could not find swarm-cleanup.sh relative to $SELF_DIR or $PROJECT_ROOT." >&2
   exit 1
+fi
+
+if [[ -f "$RUNTIME_FILE" ]]; then
+  if [[ -n "${SWARMFORGE_TERMINAL:-}" && -z "${SWARMFORGE_TERMINAL_BACKEND:-}" ]]; then
+    export SWARMFORGE_TERMINAL_BACKEND="$SWARMFORGE_TERMINAL"
+  fi
+  "$SCRIPT_DIR/swarm-cleanup.sh" "$PROJECT_ROOT" "$WINDOW_IDS_FILE"
+  exit 0
 fi
 
 if [[ ! -f "$SOCKET_FILE" ]]; then
