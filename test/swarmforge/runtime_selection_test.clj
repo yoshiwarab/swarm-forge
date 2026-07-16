@@ -1,5 +1,6 @@
 (ns swarmforge.runtime-selection-test
   (:require [babashka.fs :as fs]
+            [clojure.string :as str]
             [clojure.test :refer [deftest is]]
             [runtimes.fake :as fake]
             [swarm-runtime :as runtime]))
@@ -22,7 +23,8 @@
         (is (= {:version 1
                 :kind :fake
                 :instance "fake-instance"
-                :roles {"coder" {:role "coder"}}}
+                :roles {"coder" {:status :ready
+                                  :handle {:role "coder"}}}}
                (runtime/read-state root)))
         (runtime/stop! root))
       (is (= [[:start (str (fs/absolutize root))]
@@ -121,3 +123,40 @@
         (is (= {} (:roles (runtime/read-state root)))))
       (finally
         (fs/delete-tree root)))))
+
+(deftest failed-runtime-replacement-leaves-no-stale-descriptor
+  (let [root (tmp-dir)
+        failing-adapter (assoc fake/adapter
+                               :start! (fn [_root _options]
+                                         (throw (ex-info "start failed" {}))))]
+    (try
+      (fake/reset!)
+      (binding [runtime/*adapters* {:fake fake/adapter :failing failing-adapter}]
+        (runtime/start! root {:kind :fake})
+        (runtime/start-role! root {:role "coder"} "run coder")
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"start failed"
+                              (runtime/start! root {:kind :failing}))))
+      (is (some #{[:stop ["coder"]]} (fake/operations)))
+      (is (not (fs/exists? (fs/path root ".swarmforge/runtime.edn"))))
+      (finally
+        (fs/delete-tree root)))))
+
+(deftest default-and-explicit-tmux-use-the-same-real-adapter-shape
+  (let [default-root (tmp-dir)
+        explicit-root (tmp-dir)]
+    (try
+      (binding [runtime/*getenv* (constantly nil)]
+        (runtime/start! default-root {})
+        (runtime/start! explicit-root {:kind :tmux}))
+      (let [default-state (runtime/read-state default-root)
+            explicit-state (runtime/read-state explicit-root)]
+        (is (= :tmux (:kind default-state) (:kind explicit-state)))
+        (is (= #{} (set (keys (:roles default-state)))
+                   (set (keys (:roles explicit-state)))))
+        (is (str/starts-with? (:instance default-state) "/tmp/swarmforge-"))
+        (is (str/starts-with? (:instance explicit-state) "/tmp/swarmforge-"))
+        (is (fs/exists? (fs/path default-root ".swarmforge/tmux-socket")))
+        (is (fs/exists? (fs/path explicit-root ".swarmforge/tmux-socket"))))
+      (finally
+        (fs/delete-tree default-root)
+        (fs/delete-tree explicit-root)))))

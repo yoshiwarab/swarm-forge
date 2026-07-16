@@ -155,8 +155,7 @@
 
 (defn runtime-ready? [roles]
   (try
-    (let [started-roles (set (keys (:roles (runtime/read-state project-root))))]
-      (every? started-roles (keys roles)))
+    (runtime/roles-ready? project-root (keys roles))
     (catch Exception _ false)))
 
 (defn poll-once! []

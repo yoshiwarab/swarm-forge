@@ -60,12 +60,25 @@
         previous-state (when (fs/exists? path) (read-state root))
         _ (when previous-state
             ((:stop! (adapter previous-state))
-             root previous-state (vec (vals (:roles previous-state)))))
-        instance ((:start! selected-adapter) root options)]
-    (write-state! root {:version state-version
+             root previous-state (mapv :handle (vals (:roles previous-state)))))
+        _ (fs/delete-if-exists path)]
+    (try
+      (let [instance ((:start! selected-adapter) root options)
+            next-state {:version state-version
                         :kind kind
                         :instance instance
-                        :roles {}})))
+                        :roles {}}]
+        (try
+          (write-state! root next-state)
+          (catch Exception error
+            (try
+              ((:stop! selected-adapter) root next-state [])
+              (catch Exception _ nil))
+            (fs/delete-if-exists path)
+            (throw error))))
+      (catch Exception error
+        (fs/delete-if-exists path)
+        (throw error)))))
 
 (defn start-role! [root role-spec command]
   (let [root (project-root root)
@@ -75,10 +88,12 @@
         handle (atom nil)]
     (try
       (let [prepared ((:prepare-role! selected-adapter) root state role-spec)
-            next-state (assoc-in state [:roles role] prepared)]
+            starting-state (assoc-in state [:roles role]
+                                     {:status :starting :handle prepared})]
         (reset! handle prepared)
-        (write-state! root next-state)
-        ((:launch-role! selected-adapter) root next-state prepared command)
+        (write-state! root starting-state)
+        ((:launch-role! selected-adapter) root starting-state prepared command)
+        (write-state! root (assoc-in starting-state [:roles role :status] :ready))
         prepared)
       (catch Exception error
         (when @handle
@@ -91,7 +106,7 @@
         (throw error)))))
 
 (defn- role-handle [state role]
-  (or (get-in state [:roles role])
+  (or (get-in state [:roles role :handle])
       (throw (ex-info (str "Unknown runtime role '" role "'") {:role role}))))
 
 (defn role-alive? [root role]
@@ -113,7 +128,11 @@
 (defn stop! [root]
   (let [root (project-root root)
         state (read-state root)]
-    ((:stop! (adapter state)) root state (vec (vals (:roles state))))))
+    ((:stop! (adapter state)) root state (mapv :handle (vals (:roles state))))))
+
+(defn roles-ready? [root roles]
+  (let [state (read-state root)]
+    (every? #(= :ready (get-in state [:roles % :status])) roles)))
 
 (defn presentation-mode [root]
   (let [root (project-root root)

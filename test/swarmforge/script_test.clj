@@ -202,6 +202,14 @@
     (is (= "2750" (str/trim (:out configured-result))))
     (is (= "1500" (str/trim (:out invalid-result))))))
 
+(deftest swarmforge-launches-cleanup-owner-after-other-roles
+  (let [result (run {:dir repo-root}
+                    (script "swarmforge.bb")
+                    "--test-role-launch-order"
+                    "coder" "cleaner" "reviewer")]
+    (is (= ["1 cleaner" "2 reviewer" "0 coder"]
+           (str/split-lines (str/trim (:out result)))))))
+
 (deftest swarmforge-sleep-prevention-can-be-disabled
   (let [result (run {:dir repo-root
                      :env {"SWARMFORGE_PREVENT_SLEEP" "0"}}

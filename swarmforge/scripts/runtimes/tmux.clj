@@ -138,7 +138,7 @@
    :send-line! (fn [project-root state handle text]
                  (send-line! (runtime-from-state project-root state) (:session handle) text))
    :attach-command (fn [project-root state handle]
-                     (let [handle (or handle (-> state :roles vals first))]
+                     (let [handle (or handle (-> state :roles vals first :handle))]
                        (attach-command (runtime-from-state project-root state) (:session handle))))
    :stop! (fn [project-root state handles]
             (let [runtime (runtime-from-state project-root state)]

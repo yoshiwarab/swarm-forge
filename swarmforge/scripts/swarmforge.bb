@@ -328,6 +328,24 @@
               "bb" (str (fs/path (:script-dir ctx) "stop_handoff_daemon.bb"))
               (str (:working-dir ctx))))
 
+(defn role-launch-order [roles]
+  (let [indexed (vec (map-indexed vector roles))]
+    (if (> (count indexed) 1)
+      (conj (vec (rest indexed)) (first indexed))
+      indexed)))
+
+(defn launch-roles! [ctx]
+  (let [delay-ms (env-long "SWARMFORGE_AGENT_START_DELAY_MS" 1500)]
+    (try
+      (doseq [[launch-index [config-index row]] (map-indexed vector (role-launch-order (:roles ctx)))]
+        (when (pos? launch-index)
+          (Thread/sleep delay-ms))
+        (launch-role! ctx config-index row))
+      (catch Exception error
+        (runtime/stop! (:working-dir ctx))
+        (stop-handoff-daemon! ctx)
+        (throw error)))))
+
 (defn uname []
   (str/trim (:out (process/sh {:continue true} "uname" "-s"))))
 
@@ -485,11 +503,7 @@
         (sync-worktree-scripts! ctx)
         (start-handoff-daemon! ctx)
         (println (str green "Starting agents..." reset))
-        (let [delay-ms (env-long "SWARMFORGE_AGENT_START_DELAY_MS" 1500)]
-          (doseq [[index row] (map-indexed vector (:roles ctx))]
-            (when (pos? index)
-              (Thread/sleep delay-ms))
-            (launch-role! ctx index row)))
+        (launch-roles! ctx)
         (println)
         (println (str green bold "SwarmForge is ready." reset))
         (println "Working directory:" (str (:working-dir ctx)))
@@ -541,6 +555,10 @@
 (defn test-sleep-inhibitor-prefix! []
   (println (str/join " " (or (sleep-inhibitor-prefix) []))))
 
+(defn test-role-launch-order! [& roles]
+  (doseq [[index role] (role-launch-order roles)]
+    (println index role)))
+
 (defn -main [& args]
   (case (first args)
     "--test-parse" (test-parse! (or (second args) (System/getProperty "user.dir")))
@@ -550,6 +568,7 @@
                                      (or (second args) (System/getProperty "user.dir"))
                                      (drop 2 args))
     "--test-agent-start-delay" (println (env-long "SWARMFORGE_AGENT_START_DELAY_MS" 1500))
+    "--test-role-launch-order" (apply test-role-launch-order! (rest args))
     "--test-sleep-inhibitor-prefix" (test-sleep-inhibitor-prefix!)
     (run-main! (or (first args) (System/getProperty "user.dir")))))
 
