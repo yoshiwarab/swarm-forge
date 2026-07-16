@@ -65,7 +65,7 @@ if (( ${#sessions[@]} == 0 )) && [[ -S "$TMUX_SOCKET" ]]; then
   while IFS= read -r session; do
     [[ -n "$session" ]] || continue
     sessions+=("$session")
-  done < <(tmux -S "$TMUX_SOCKET" list-sessions -F '#{session_name}' 2>/dev/null || true)
+  done < <(bb "$SCRIPT_DIR/swarm-runtime.bb" list-roles "$TMUX_SOCKET" 2>/dev/null || true)
 fi
 
 if [[ -n "${SWARMFORGE_TERMINAL:-}" && -z "${SWARMFORGE_TERMINAL_BACKEND:-}" ]]; then

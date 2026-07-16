@@ -1,9 +1,12 @@
 #!/usr/bin/env bb
 
+(load-file (str (.getParent (java.io.File. *file*)) "/runtimes/tmux.clj"))
+
 (ns swarm-window-watchdog
   (:require [babashka.fs :as fs]
             [babashka.process :as process]
-            [clojure.string :as str]))
+            [clojure.string :as str]
+            [runtimes.tmux :as tmux]))
 
 (def missing-threshold 3)
 
@@ -51,16 +54,11 @@
 (defn terminal-out [script-dir working-dir tmux-socket backend command & args]
   (str/trim (:out (apply process/sh (apply adapter-script script-dir working-dir tmux-socket backend command args)))))
 
-(defn tmux-attach-command [working-dir tmux-socket session]
-  (str "cd " (sq working-dir)
-       " && exec tmux -S " (sq tmux-socket)
-       " attach-session -t " (sq session)))
-
 (defn tmux-session? [tmux-socket session]
-  (zero? (:exit (process/sh {:continue true} "tmux" "-S" tmux-socket "has-session" "-t" session))))
+  (tmux/role-alive? {:socket tmux-socket} session))
 
 (defn kill-session! [tmux-socket session]
-  (process/sh {:continue true} "tmux" "-S" tmux-socket "kill-session" "-t" session))
+  (tmux/stop-role! {:socket tmux-socket} session))
 
 (defn stop-handoff-daemon! [script-dir working-dir]
   (process/sh {:continue true}
@@ -110,7 +108,9 @@
                                                                    session
                                                                    title
                                                                    cleanup-window-id
-                                                                   (tmux-attach-command working-dir tmux-socket session))]
+                                                                   (tmux/attach-command {:project-root working-dir
+                                                                                         :socket tmux-socket}
+                                                                                        session))]
                                    (when-not (str/blank? new-window-id)
                                      (rewrite-window-id! window-state-file window-ids-file index new-window-id))
                                    (assoc counts index 0)))))))

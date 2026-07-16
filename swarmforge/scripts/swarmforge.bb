@@ -1,9 +1,12 @@
 #!/usr/bin/env bb
 
+(load-file (str (.getParent (java.io.File. *file*)) "/runtimes/tmux.clj"))
+
 (ns swarmforge
   (:require [babashka.fs :as fs]
             [babashka.process :as process]
-            [clojure.string :as str]))
+            [clojure.string :as str]
+            [runtimes.tmux :as tmux]))
 
 (def session-prefix "swarmforge")
 (def agent-window "swarm")
@@ -71,30 +74,12 @@
 (defn worktree-path-for-name [worktrees-dir worktree]
   (fs/path worktrees-dir worktree))
 
-(defn tmux-agent-target [window pane-base-index session]
-  (str session ":" window "." pane-base-index))
-
-(defn tmux-option [tmux-socket option scope default-value]
-  (let [args (case scope
-               :session ["tmux" "-S" tmux-socket "show-options" "-gqv" option]
-               :window ["tmux" "-S" tmux-socket "show-options" "-gwqv" option])
-        result (apply process/sh (concat [{:continue true}] args))
-        value (str/trim (:out result))]
-    (if (re-matches #"[0-9]+" value)
-      (Long/parseLong value)
-      default-value)))
-
 (defn detect-tmux-base-indexes [ctx]
-  (fs/create-dirs (:tmux-socket-dir ctx))
-  (let [probe-session (when-not (sh-ok? "tmux" "-S" (:tmux-socket ctx) "info")
-                        (let [session (str "swarmforge-probe-" (.pid (java.lang.ProcessHandle/current)))]
-                          (sh "tmux" "-S" (:tmux-socket ctx) "new-session" "-d" "-s" session "sleep 60")
-                          session))
-        window-base (tmux-option (:tmux-socket ctx) "base-index" :session 0)
-        pane-base (tmux-option (:tmux-socket ctx) "pane-base-index" :window 0)]
-    (when probe-session
-      (process/sh {:continue true} "tmux" "-S" (:tmux-socket ctx) "kill-session" "-t" probe-session))
-    (assoc ctx :tmux-window-base-index window-base :tmux-pane-base-index pane-base)))
+  (let [runtime (tmux/detect-base-indexes (:tmux-runtime ctx))]
+    (assoc ctx
+           :tmux-runtime runtime
+           :tmux-window-base-index (:window-base-index runtime)
+           :tmux-pane-base-index (:pane-base-index runtime))))
 
 (defn ensure-in-file! [file pattern]
   (fs/create-dirs (fs/parent file))
@@ -223,6 +208,7 @@
    "ready_for_next_batch.sh" "ready_for_next_batch.bb"
    "done_with_current_batch.sh" "done_with_current_batch.bb"
    "handoffd.bb" "stop_handoff_daemon.bb" "stop_handoff_daemon.sh"
+   "swarm-runtime.bb"
    "swarm-cleanup.sh" "swarm-window-watchdog.sh" "swarm-window-watchdog.bb"
    "swarm-terminal-adapter.sh" "swarmforge.sh" "swarmforge.bb"])
 
@@ -265,7 +251,7 @@
 
 (defn write-tmux-env-file! [ctx]
   (spit (str (:tmux-env-file ctx))
-        (str (sh-out "tmux" "-S" (:tmux-socket ctx) "display-message" "-p" "#{socket_path},#{pid},#{pane_id}") "\n")))
+        (str (tmux/environment (:tmux-runtime ctx)) "\n")))
 
 (defn sync-worktree-scripts! [ctx]
   (doseq [row (:roles ctx)
@@ -294,9 +280,7 @@
     (check-dependency! agent)))
 
 (defn create-role-session! [ctx session title]
-  (sh "tmux" "-S" (:tmux-socket ctx) "new-session" "-d" "-s" session "-n" agent-window)
-  (sh "tmux" "-S" (:tmux-socket ctx) "rename-window" "-t" (str session ":" agent-window) title)
-  (sh "tmux" "-S" (:tmux-socket ctx) "set-window-option" "-t" (str session ":" title) "allow-rename" "off"))
+  (tmux/create-role! (:tmux-runtime ctx) session title agent-window))
 
 (defn write-agent-instruction-file! [role prompt-file]
   (spit (str prompt-file)
@@ -353,9 +337,7 @@
         display (:display-name row)
         prompt-file (fs/path (:prompts-dir ctx) (str (:role row) ".md"))
         command (launch-command ctx index row)]
-    (sh "tmux" "-S" (:tmux-socket ctx) "send-keys" "-t"
-        (tmux-agent-target display (:tmux-pane-base-index ctx) session)
-        command "Enter")
+    (tmux/send-command! (:tmux-runtime ctx) session display command)
     (println (str "  " cyan "[" display "]" reset " started in session " session))))
 
 (defn stop-handoff-daemon! [ctx]
@@ -417,11 +399,6 @@
 (defn terminal-call-out [ctx command & args]
   (str/trim (:out (apply terminal-call ctx command args))))
 
-(defn tmux-attach-command [ctx session]
-  (str "cd " (sq (:working-dir ctx))
-       " && exec tmux -S " (sq (:tmux-socket ctx))
-       " attach-session -t " (sq session)))
-
 (defn open-terminal-surfaces! [ctx]
   (if (terminal-call-ok? ctx "terminal_backend_can_open_sessions")
     (do
@@ -437,7 +414,7 @@
                                              (:session row)
                                              (str "SwarmForge " (:display-name row))
                                              previous-window-id
-                                             (tmux-attach-command ctx (:session row)))]
+                                             (tmux/attach-command (:tmux-runtime ctx) (:session row)))]
             (if (terminal-call-ok? ctx "terminal_backend_tracks_windows")
               (do
                 (spit (str (:window-ids-file ctx)) (str window-id "\n") :append true)
@@ -459,7 +436,7 @@
         (println (str yellow (terminal-call-out ctx "terminal_backend_label") " surfaces are not trackable; window watchdog is disabled for this backend." reset))))
     (do
       (println (str yellow "No terminal backend found; attaching current shell to '" (-> ctx :roles first :session) "' instead." reset))
-      (sh "tmux" "-S" (:tmux-socket ctx) "attach-session" "-t" (-> ctx :roles first :session)))))
+      (tmux/attach! (:tmux-runtime ctx) (-> ctx :roles first :session)))))
 
 (defn context [working-dir]
   (let [working-dir (fs/absolutize (fs/path working-dir))
@@ -467,11 +444,9 @@
         swarm-forge-dir (fs/path working-dir "swarmforge")
         state-dir (fs/path working-dir ".swarmforge")
         daemon-dir (fs/path state-dir "daemon")
-        crc (java.util.zip.CRC32.)
-        _ (.update crc (.getBytes (str working-dir) java.nio.charset.StandardCharsets/UTF_8))
-        socket-id (str (.getValue crc))
-        tmux-socket-dir (fs/path "/tmp" (str "swarmforge-" (or (System/getenv "UID") (System/getProperty "user.name"))))
-        tmux-socket (str (fs/path tmux-socket-dir (str socket-id ".sock")))]
+        tmux-runtime (tmux/runtime working-dir)
+        tmux-socket-dir (:socket-dir tmux-runtime)
+        tmux-socket (:socket tmux-runtime)]
     {:working-dir working-dir
      :script-dir script-dir
      :swarm-forge-dir swarm-forge-dir
@@ -491,6 +466,7 @@
      :handoff-daemon-log (fs/path daemon-dir "handoffd.log")
      :tmux-socket-dir tmux-socket-dir
      :tmux-socket tmux-socket
+     :tmux-runtime tmux-runtime
      :tmux-socket-file (fs/path state-dir "tmux-socket")
      :tmux-env-file (fs/path state-dir "tmux-env")
      :tmux-window-base-index 0
@@ -527,9 +503,9 @@
       (let [ctx (assoc ctx :terminal-backend (detect-terminal-backend))]
         (stop-handoff-daemon! ctx)
         (doseq [row (:roles ctx)]
-          (when (sh-ok? "tmux" "-S" (:tmux-socket ctx) "has-session" "-t" (:session row))
+          (when (tmux/role-alive? (:tmux-runtime ctx) (:session row))
             (println (str yellow "Existing SwarmForge session found: " (:session row) ". Killing it..." reset))
-            (sh "tmux" "-S" (:tmux-socket ctx) "kill-session" "-t" (:session row))))
+            (tmux/stop-role! (:tmux-runtime ctx) (:session row))))
         (println (str cyan bold))
         (println "  SwarmForge v1.0 Starting")
         (println "  Disciplined agents build better software")
@@ -554,7 +530,9 @@
           (println (str "  " (:display-name row) ": " (:session row))))
         (println)
         (println (str green "Tip: Write a handoff draft and run swarm_handoff.sh while the swarm is running." reset))
-        (println (str green "Tip: Reattach manually with 'tmux -S " (:tmux-socket ctx) " attach-session -t <session-name>' if needed." reset))
+        (println (str green "Tip: Reattach manually with: "
+                      (tmux/attach-command (:tmux-runtime ctx) "<session-name>")
+                      reset))
         (println)
         (open-terminal-surfaces! ctx)))))
 
@@ -567,11 +545,14 @@
                                 "swarmforge-specifier"
                                 "SwarmForge Specifier"
                                 ""
-                                (tmux-attach-command ctx "swarmforge-specifier")))))
+                                (tmux/attach-command (:tmux-runtime ctx) "swarmforge-specifier")))))
 
 (defn test-tmux-base-indexes! [tmux-socket]
-  (let [ctx (detect-tmux-base-indexes {:tmux-socket tmux-socket
-                                        :tmux-socket-dir (str (fs/parent (fs/path tmux-socket)))})]
+  (let [runtime {:socket tmux-socket
+                 :socket-dir (str (fs/parent (fs/path tmux-socket)))
+                 :window-base-index 0
+                 :pane-base-index 0}
+        ctx (detect-tmux-base-indexes {:tmux-runtime runtime})]
     (println (:tmux-window-base-index ctx) (:tmux-pane-base-index ctx))))
 
 (defn test-launch-command! [root agent & [extra-args]]

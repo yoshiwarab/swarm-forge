@@ -34,9 +34,7 @@ else
   fi
 fi
 
-for session in "$@"; do
-  tmux -S "$TMUX_SOCKET" kill-session -t "$session" 2>/dev/null || true
-done
+bb "$SCRIPT_DIR/swarm-runtime.bb" stop-roles "$TMUX_SOCKET" "$@" 2>/dev/null || true
 
 sleep 1
 

@@ -1,10 +1,12 @@
 #!/usr/bin/env bb
 
+(load-file (str (.getParent (java.io.File. *file*)) "/runtimes/tmux.clj"))
+
 (ns handoffd
   (:require [babashka.fs :as fs]
             [clojure.java.io :as io]
-            [clojure.java.shell :refer [sh]]
-            [clojure.string :as str]))
+            [clojure.string :as str]
+            [runtimes.tmux :as tmux]))
 
 (def poll-ms 1000)
 (def wake-message
@@ -92,17 +94,9 @@
            ".swarmforge" "handoffs" "inbox" "new" filename))
 
 (defn notify! [socket session]
-  (let [send-text (sh "tmux" "-S" socket "send-keys" "-t" session "-l" wake-message)
-        _ (Thread/sleep 150)
-        send-carriage-return (sh "tmux" "-S" socket "send-keys" "-t" session "C-m")
-        _ (Thread/sleep 50)
-        send-line-feed (sh "tmux" "-S" socket "send-keys" "-t" session "C-j")]
-    (when-not (zero? (:exit send-text))
-      (throw (ex-info "tmux send text failed" send-text)))
-    (when-not (zero? (:exit send-carriage-return))
-      (throw (ex-info "tmux send carriage return failed" send-carriage-return)))
-    (when-not (zero? (:exit send-line-feed))
-      (throw (ex-info "tmux send line feed failed" send-line-feed)))))
+  (tmux/send-line! (assoc (tmux/runtime project-root) :socket socket)
+                   session
+                   wake-message))
 
 (defn move-with-collision [source target-dir]
   (fs/create-dirs target-dir)
