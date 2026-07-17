@@ -289,6 +289,20 @@
     "--permission-mode bypassPermissions "
     "--permission-mode acceptEdits "))
 
+(defn toml-string [value]
+  (str "\""
+       (str/escape (str value)
+                   {\\ "\\\\" \" "\\\"" \newline "\\n" \return "\\r"
+                    \tab "\\t" \backspace "\\b" \formfeed "\\f"})
+       "\""))
+
+(defn codex-environment-args [role role-script-dir]
+  (let [tool-path (str role-script-dir ":" (System/getenv "PATH"))]
+    (str "--config " (sq (str "shell_environment_policy.set.PATH="
+                               (toml-string tool-path))) " "
+         "--config " (sq (str "shell_environment_policy.set.SWARMFORGE_ROLE="
+                               (toml-string role))) " ")))
+
 (defn launch-command [ctx index row]
   (let [role (:role row)
         agent (:agent row)
@@ -306,7 +320,10 @@
     (cond-> (str base
                 (case agent
                   "claude" (str "claude --append-system-prompt-file " (sq (str prompt-file)) " --permission-mode acceptEdits -n " (sq (str "SwarmForge " display)) " " (extra-args-prefix row) "\"$(cat " (sq (str prompt-file)) ")\"")
-                  "codex" (str "codex -C " (sq (str role-worktree)) " " (extra-args-prefix row) "\"$(cat " (sq (str prompt-file)) ")\"")
+                  "codex" (str "codex -C " (sq (str role-worktree)) " "
+                               (codex-environment-args role role-script-dir)
+                               (extra-args-prefix row) "\"$(cat "
+                               (sq (str prompt-file)) ")\"")
                   "copilot" (str "copilot -C " (sq (str role-worktree)) " --name " (sq (str "SwarmForge " display)) " " (extra-args-prefix row) "-i \"$(cat " (sq (str prompt-file)) ")\"")
                   "grok" (str "grok --cwd " (sq (str role-worktree)) " " (grok-permission-prefix row) (extra-args-prefix row) "--rules \"$(cat " (sq (str prompt-file)) ")\" --verbatim \"$(cat " (sq (str prompt-file)) ")\"")))
       (and (= index 0)

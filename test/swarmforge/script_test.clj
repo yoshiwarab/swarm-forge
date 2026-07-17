@@ -249,6 +249,22 @@
       (finally
         (fs/delete-tree root)))))
 
+(deftest codex-launch-command-pins-swarmforge-helpers-in-tool-environment
+  (let [root (tmp-dir)]
+    (try
+      (let [result (run {:dir root}
+                        (script "swarmforge.bb")
+                        "--test-launch-command"
+                        (str root)
+                        "codex")
+            command (:out result)]
+        (is (re-find #"--config 'shell_environment_policy\.set\.PATH=\"[^']*swarmforge/scripts[^']*\"'"
+                     command))
+        (is (str/includes? command
+                           "--config 'shell_environment_policy.set.SWARMFORGE_ROLE=\"coder\"'")))
+      (finally
+        (fs/delete-tree root)))))
+
 (deftest grok-launch-command-passes-initial-prompt
   (let [root (tmp-dir)]
     (try
