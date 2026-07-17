@@ -110,10 +110,13 @@
   (if-not (= "1" (System/getenv "SWARMFORGE_RUN_HERDR_TESTS"))
     (is true "Set SWARMFORGE_RUN_HERDR_TESTS=1 to exercise the installed Herdr binary")
     (let [first-root (fs/create-temp-dir {:prefix "swarmforge-herdr-real-a."})
-          second-root (fs/create-temp-dir {:prefix "swarmforge-herdr-real-b."})]
+          second-root (fs/create-temp-dir {:prefix "swarmforge-herdr-real-b."})
+          instances (atom {})]
       (try
         (runtime/start! first-root {:kind :herdr})
         (runtime/start! second-root {:kind :herdr})
+        (reset! instances {first-root (:instance (runtime/read-state first-root))
+                           second-root (:instance (runtime/read-state second-root))})
         (is (not= (:instance (runtime/read-state first-root))
                   (:instance (runtime/read-state second-root))))
         (runtime/start-role! first-root
@@ -134,7 +137,8 @@
             (runtime/stop! root)
             (is (not (zero? (:exit (herdr/*run-process*
                                     {:continue true} "herdr" "--session"
-                                    (:instance (runtime/read-state root))
+                                    (get @instances root)
                                     "workspace" "list"))))
                 "cleanup leaves no running named session")
+            (is (not (fs/exists? (fs/path root ".swarmforge/runtime.edn"))))
             (fs/delete-tree root)))))))

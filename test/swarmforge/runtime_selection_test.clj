@@ -26,7 +26,8 @@
                 :roles {"coder" {:status :ready
                                   :handle {:role "coder"}}}}
                (runtime/read-state root)))
-        (runtime/stop! root))
+        (runtime/stop! root)
+        (is (not (fs/exists? (fs/path root ".swarmforge/runtime.edn")))))
       (is (= [[:start (str (fs/absolutize root))]
               [:start-role "coder" "run coder"]
               [:role-alive "coder"]

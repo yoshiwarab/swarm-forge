@@ -135,7 +135,9 @@
 (defn stop! [root]
   (let [root (project-root root)
         state (read-state root)]
-    ((:stop! (adapter state)) root state (mapv :handle (vals (:roles state))))))
+    ((:stop! (adapter state)) root state (mapv :handle (vals (:roles state))))
+    (fs/delete-if-exists (state-file root))
+    nil))
 
 (defn roles-ready? [root roles]
   (let [state (read-state root)]
