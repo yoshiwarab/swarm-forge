@@ -97,14 +97,20 @@
 
 (deftest herdr-server-process-is-protected-from-launcher-terminal-hangup
   (let [command (atom nil)
-        options (atom nil)]
+        process-result (atom nil)]
     (binding [herdr/*spawn-process*
-              (fn [args opts]
-                (reset! command args)
-                (reset! options opts))]
-      (apply herdr/*start-process* ["herdr" "--session" "swarmforge-1" "server"]))
-    (is (= ["nohup" "herdr" "--session" "swarmforge-1" "server"] @command))
-    (is (= {:in nil :out :discard :err :discard} @options))))
+              (fn [& args]
+                (reset! command (vec args))
+                {:exit 0 :out "12345\n" :err ""})]
+      (reset! process-result
+              (apply herdr/*start-process*
+                     ["herdr" "--session" "swarmforge-1" "server"])))
+    (is (= ["sh" "-c"
+            "nohup \"$@\" </dev/null >/dev/null 2>&1 & echo $!"
+            "swarmforge-herdr-server"
+            "herdr" "--session" "swarmforge-1" "server"]
+           @command))
+    (is (= {:pid 12345} @process-result))))
 
 (deftest real-herdr-runtime-lifecycle
   (if-not (= "1" (System/getenv "SWARMFORGE_RUN_HERDR_TESTS"))

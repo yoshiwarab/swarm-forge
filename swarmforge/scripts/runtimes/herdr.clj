@@ -6,12 +6,19 @@
 
 (def minimum-version [0 7 4])
 (def ^:dynamic *run-process* process/sh)
-(def ^:dynamic *spawn-process* process/process)
+(def ^:dynamic *spawn-process* process/sh)
 (def ^:dynamic *start-process*
   (fn [& args]
-    (*spawn-process* (into ["nohup"] args)
-                     {:in nil :out :discard :err :discard})))
-(def ^:dynamic *stop-process* process/destroy-tree)
+    (let [result (apply *spawn-process*
+                        (concat ["sh" "-c"
+                                 "nohup \"$@\" </dev/null >/dev/null 2>&1 & echo $!"
+                                 "swarmforge-herdr-server"]
+                                args))]
+      {:pid (parse-long (str/trim (:out result)))})))
+(def ^:dynamic *stop-process*
+  (fn [{:keys [pid]}]
+    (when pid
+      (*run-process* {:continue true} "kill" "-TERM" (str pid)))))
 (def ^:dynamic *sleep* #(Thread/sleep %))
 
 (defn- sq [value]
