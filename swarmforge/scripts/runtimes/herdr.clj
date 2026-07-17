@@ -62,6 +62,24 @@
 (defn- server-ready? [session]
   (zero? (:exit (run-scoped session "workspace" "list"))))
 
+(defn- session-already-absent? [result]
+  (try
+    (let [{:keys [code message]} (get-in (json/parse-string (:err result) true)
+                                         [:error])]
+      (and (= "session_stop_failed" code)
+           (str/includes? message "not running or cannot be reached")))
+    (catch Exception _
+      false)))
+
+(defn- stop-session! [session]
+  (let [args ["session" "stop" session "--json"]
+        result (apply run-scoped session args)]
+    (when (and (not (zero? (:exit result)))
+               (not (session-already-absent? result)))
+      (throw (ex-info (str "Herdr command failed: " (str/join " " args))
+                      {:args args :result result})))
+    nil))
+
 (defn start-session! [project-root session]
   (check-version!)
   (when-not (server-ready? session)
@@ -182,6 +200,5 @@
    :attach-command (fn [project-root state handle]
                      (attach-command (runtime-from-state project-root state) handle))
    :stop! (fn [_project-root state _handles]
-            (run-scoped! (:instance state) "session" "stop" (:instance state) "--json")
-            nil)
+            (stop-session! (:instance state)))
    :presentation-mode (fn [_project-root _state] :integrated)})

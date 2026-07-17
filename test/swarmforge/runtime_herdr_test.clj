@@ -157,12 +157,68 @@
                           (herdr/parse-created-workspace "{\"result\":{}}")))))
 
 (deftest herdr-runtime-propagates-cleanup-failures
-  (binding [herdr/*run-process* (fn [& _] {:exit 1 :out "" :err "stop failed"})]
+  (binding [herdr/*run-process* (fn [& args]
+                                 (if (= ["workspace" "list"] (take-last 2 args))
+                                   {:exit 0 :out "{\"result\":{\"workspaces\":[]}}" :err ""}
+                                   {:exit 1 :out "" :err "stop failed"}))]
     (is (thrown-with-msg? clojure.lang.ExceptionInfo #"pane close"
                           (herdr/stop-role! "swarmforge-1" {:pane-id "w1:p1"})))
     (is (thrown-with-msg? clojure.lang.ExceptionInfo #"session stop"
                           ((:stop! herdr/adapter) "/tmp/project"
                            {:instance "swarmforge-1"} [])))))
+
+(deftest restarting-after-an-externally-deleted-herdr-session-replaces-stale-state
+  (let [root (fs/create-temp-dir {:prefix "swarmforge-herdr-stale."})
+        session (herdr/session-name root)
+        commands (atom [])
+        server-started? (atom false)
+        run! (fn [& args]
+               (swap! commands conj (vec args))
+               (cond
+                 (= "--version" (last args))
+                 {:exit 0 :out "herdr 0.7.4\n" :err ""}
+
+                 (some #{"stop"} args)
+                 {:exit 1 :out ""
+                  :err "{\"error\":{\"code\":\"session_stop_failed\",\"message\":\"session is not running or cannot be reached: No such file or directory\"}}"}
+
+                 (and (= "list" (last args)) (not @server-started?))
+                 {:exit 1 :out "" :err "not running"}
+
+                 :else
+                 {:exit 0 :out "{\"result\":{\"workspaces\":[]}}" :err ""}))]
+    (try
+      (runtime/write-state! root {:version 1 :kind :herdr
+                                  :instance session :roles {}})
+      (binding [herdr/*run-process* run!
+                herdr/*start-process* (fn [& _]
+                                        (reset! server-started? true)
+                                        {:pid 123})
+                herdr/*sleep* (constantly nil)]
+        (runtime/start! root {:kind :herdr}))
+      (is (= :herdr (:kind (runtime/read-state root))))
+      (is (= session (:instance (runtime/read-state root))))
+      (is @server-started?)
+      (is (some #(some #{"stop"} %) @commands))
+      (finally
+        (fs/delete-tree root)))))
+
+(deftest restarting-propagates-unrelated-herdr-stop-failures
+  (let [root (fs/create-temp-dir {:prefix "swarmforge-herdr-stop-failure."})
+        session (herdr/session-name root)]
+    (try
+      (runtime/write-state! root {:version 1 :kind :herdr
+                                  :instance session :roles {}})
+      (binding [herdr/*run-process*
+                (fn [& args]
+                  (if (some #{"stop"} args)
+                    {:exit 1 :out ""
+                     :err "{\"error\":{\"code\":\"session_stop_failed\",\"message\":\"permission denied\"}}"}
+                    {:exit 0 :out "{}" :err ""}))]
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"session stop"
+                              (runtime/start! root {:kind :herdr}))))
+      (finally
+        (fs/delete-tree root)))))
 
 (deftest failed-herdr-startup-terminates-the-spawned-server
   (let [stopped (atom [])
