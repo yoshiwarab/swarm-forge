@@ -95,6 +95,17 @@
     (is (not= first-name other-name))
     (is (str/starts-with? first-name "swarmforge-"))))
 
+(deftest herdr-server-process-is-protected-from-launcher-terminal-hangup
+  (let [command (atom nil)
+        options (atom nil)]
+    (binding [herdr/*spawn-process*
+              (fn [args opts]
+                (reset! command args)
+                (reset! options opts))]
+      (apply herdr/*start-process* ["herdr" "--session" "swarmforge-1" "server"]))
+    (is (= ["nohup" "herdr" "--session" "swarmforge-1" "server"] @command))
+    (is (= {:in nil :out :discard :err :discard} @options))))
+
 (deftest real-herdr-runtime-lifecycle
   (if-not (= "1" (System/getenv "SWARMFORGE_RUN_HERDR_TESTS"))
     (is true "Set SWARMFORGE_RUN_HERDR_TESTS=1 to exercise the installed Herdr binary")

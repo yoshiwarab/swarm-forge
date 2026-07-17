@@ -6,9 +6,11 @@
 
 (def minimum-version [0 7 4])
 (def ^:dynamic *run-process* process/sh)
+(def ^:dynamic *spawn-process* process/process)
 (def ^:dynamic *start-process*
   (fn [& args]
-    (process/process (vec args) {:out :inherit :err :inherit})))
+    (*spawn-process* (into ["nohup"] args)
+                     {:in nil :out :discard :err :discard})))
 (def ^:dynamic *stop-process* process/destroy-tree)
 (def ^:dynamic *sleep* #(Thread/sleep %))
 
