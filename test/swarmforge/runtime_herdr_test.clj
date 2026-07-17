@@ -8,6 +8,97 @@
 (def created-json
   "{\"result\":{\"root_pane\":{\"pane_id\":\"w1:p1\",\"terminal_id\":\"term_1\",\"workspace_id\":\"w1\"},\"workspace\":{\"label\":\"coder\",\"workspace_id\":\"w1\"}}}")
 
+(def split-json
+  "{\"result\":{\"pane\":{\"pane_id\":\"w1:p2\",\"terminal_id\":\"term_2\",\"workspace_id\":\"w1\"}}}")
+
+(def replacement-json
+  "{\"result\":{\"pane\":{\"pane_id\":\"w1:p3\",\"terminal_id\":\"term_3\",\"workspace_id\":\"w1\"}}}")
+
+(deftest herdr-runtime-places-roles-in-one-project-workspace
+  (let [commands (atom [])
+        run! (fn [& args]
+               (swap! commands conj (vec args))
+               (cond
+                 (= ["workspace" "list"] (take-last 2 args))
+                 {:exit 0 :out "{\"result\":{\"workspaces\":[]}}" :err ""}
+
+                 (some #{"create"} args)
+                 {:exit 0 :out created-json :err ""}
+
+                 (some #{"split"} args)
+                 {:exit 0 :out split-json :err ""}
+
+                 :else {:exit 0 :out "{}" :err ""}))]
+    (binding [herdr/*run-process* run!]
+      (let [coder (herdr/create-role! "/tmp/project" "swarmforge-1"
+                                      {:role "coder" :worktree-path "/tmp/coder"} [])
+            reviewer (herdr/create-role! "/tmp/project" "swarmforge-1"
+                                         {:role "reviewer" :worktree-path "/tmp/reviewer"}
+                                         [coder])]
+        (is (= "w1" (:workspace-id coder) (:workspace-id reviewer)))
+        (is (= "w1:p1" (:pane-id coder)))
+        (is (= "w1:p2" (:pane-id reviewer)))
+        (herdr/stop-role! "swarmforge-1" reviewer)))
+    (let [commands (mapv #(if (map? (first %)) (subvec % 1) %) @commands)]
+      (is (some #{["herdr" "--session" "swarmforge-1"
+                   "workspace" "create" "--cwd" "/tmp/coder"
+                   "--label" "SwarmForge" "--no-focus"]}
+                commands))
+      (is (some #{["herdr" "--session" "swarmforge-1"
+                   "pane" "split" "w1:p1" "--direction" "right"
+                   "--ratio" "0.5" "--cwd" "/tmp/reviewer" "--no-focus"]}
+                commands))
+      (is (some #{["herdr" "--session" "swarmforge-1"
+                   "pane" "close" "w1:p2"]}
+                commands)))))
+
+(deftest restarting-one-herdr-role-replaces-only-that-pane
+  (let [commands (atom [])
+        state {:instance "swarmforge-1"
+               :roles {"coder" {:handle {:workspace-id "w1"
+                                           :pane-id "w1:p1"
+                                           :terminal-id "term_1"}}
+                       "reviewer" {:handle {:workspace-id "w1"
+                                              :pane-id "w1:p2"
+                                              :terminal-id "term_2"}}}}
+        run! (fn [& args]
+               (swap! commands conj (vec args))
+               (if (some #{"split"} args)
+                 {:exit 0 :out replacement-json :err ""}
+                 {:exit 0 :out "{}" :err ""}))]
+    (binding [herdr/*run-process* run!]
+      (is (= "w1:p3"
+             (:pane-id ((:prepare-role! herdr/adapter) "/tmp/project" state
+                        {:role "coder" :worktree-path "/tmp/coder"})))))
+    (let [commands (mapv #(if (map? (first %)) (subvec % 1) %) @commands)]
+      (is (= ["herdr" "--session" "swarmforge-1"
+              "pane" "split" "w1:p1" "--direction" "down"
+              "--ratio" "0.5" "--cwd" "/tmp/coder" "--no-focus"]
+             (first commands)))
+      (is (= ["herdr" "--session" "swarmforge-1"
+              "pane" "close" "w1:p1"]
+             (last commands)))
+      (is (not-any? #{["herdr" "--session" "swarmforge-1"
+                       "pane" "close" "w1:p2"]}
+                    commands)))))
+
+(deftest failed-herdr-role-replacement-keeps-the-existing-pane
+  (let [commands (atom [])
+        state {:instance "swarmforge-1"
+               :roles {"coder" {:handle {:workspace-id "w1"
+                                           :pane-id "w1:p1"
+                                           :terminal-id "term_1"}}}}
+        run! (fn [& args]
+               (swap! commands conj (vec args))
+               (if (some #{"split"} args)
+                 {:exit 1 :out "" :err "split failed"}
+                 {:exit 0 :out "{}" :err ""}))]
+    (binding [herdr/*run-process* run!]
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"pane split"
+                            ((:prepare-role! herdr/adapter) "/tmp/project" state
+                             {:role "coder" :worktree-path "/tmp/coder"}))))
+    (is (not-any? #(some #{"close"} %) @commands))))
+
 (deftest herdr-runtime-constructs-explicitly-scoped-role-commands
   (let [commands (atom [])
         list-calls (atom 0)
@@ -30,7 +121,7 @@
              (herdr/start-session! "/tmp/project" "swarmforge-305419896")))
       (let [handle (herdr/create-role! "/tmp/project" "swarmforge-305419896"
                                        {:role "coder" :display-name "Coder"
-                                        :worktree-path "/tmp/project/coder"})]
+                                        :worktree-path "/tmp/project/coder"} [])]
         (is (= {:workspace-id "w1" :pane-id "w1:p1" :terminal-id "term_1"}
                handle))
         (herdr/launch-role! "swarmforge-305419896" handle "run coder")
@@ -67,8 +158,8 @@
 
 (deftest herdr-runtime-propagates-cleanup-failures
   (binding [herdr/*run-process* (fn [& _] {:exit 1 :out "" :err "stop failed"})]
-    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"workspace close"
-                          (herdr/stop-role! "swarmforge-1" {:workspace-id "w1"})))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"pane close"
+                          (herdr/stop-role! "swarmforge-1" {:pane-id "w1:p1"})))
     (is (thrown-with-msg? clojure.lang.ExceptionInfo #"session stop"
                           ((:stop! herdr/adapter) "/tmp/project"
                            {:instance "swarmforge-1"} [])))))

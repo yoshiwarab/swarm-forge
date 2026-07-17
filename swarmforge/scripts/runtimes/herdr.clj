@@ -80,33 +80,61 @@
           (throw error)))))
   session)
 
-(defn parse-created-workspace [output]
-  (let [root-pane (get-in (json/parse-string output true) [:result :root_pane])
-        handle {:workspace-id (:workspace_id root-pane)
-                :pane-id (:pane_id root-pane)
-                :terminal-id (:terminal_id root-pane)}]
+(defn- pane-handle [pane]
+  {:workspace-id (:workspace_id pane)
+   :pane-id (:pane_id pane)
+   :terminal-id (:terminal_id pane)})
+
+(defn- parse-created-handle [output path kind]
+  (let [handle (pane-handle (get-in (json/parse-string output true) path))]
     (when-not (every? (comp some? handle) [:workspace-id :pane-id :terminal-id])
-      (throw (ex-info "Herdr did not return the required workspace identifiers"
+      (throw (ex-info (str "Herdr did not return the required " kind " identifiers")
                       {:output output})))
     handle))
+
+(defn parse-created-workspace [output]
+  (parse-created-handle output [:result :root_pane] "workspace"))
+
+(defn parse-created-pane [output]
+  (parse-created-handle output [:result :pane] "pane"))
 
 (defn- workspaces [session]
   (get-in (parsed (run-scoped! session "workspace" "list"))
           [:result :workspaces]))
 
 (defn stop-role! [session handle]
-  (run-scoped! session "workspace" "close" (:workspace-id handle))
+  (run-scoped! session "pane" "close" (:pane-id handle))
   nil)
 
-(defn create-role! [project-root session role-spec]
+(defn- split-placement [handles]
+  (case (count handles)
+    1 {:target (-> handles first :pane-id) :direction "right"}
+    2 {:target (-> handles first :pane-id) :direction "down"}
+    3 {:target (-> handles second :pane-id) :direction "down"}
+    {:target (-> handles last :pane-id)
+     :direction (if (even? (count handles)) "right" "down")}))
+
+(defn create-role! [project-root session role-spec handles]
   (let [label (:role role-spec)
         cwd (str (or (:worktree-path role-spec) project-root))]
-    (doseq [workspace (filter #(= label (:label %)) (workspaces session))]
-      (run-scoped! session "workspace" "close" (:workspace_id workspace)))
-    (-> (run-scoped! session "workspace" "create"
-                     "--cwd" cwd "--label" label "--no-focus")
-        :out
-        parse-created-workspace)))
+    (if (empty? handles)
+      (do
+        (doseq [workspace (filter #(= "SwarmForge" (:label %)) (workspaces session))]
+          (run-scoped! session "workspace" "close" (:workspace_id workspace)))
+        (let [handle (-> (run-scoped! session "workspace" "create"
+                                     "--cwd" cwd "--label" "SwarmForge" "--no-focus")
+                         :out
+                         parse-created-workspace)]
+          (run-scoped! session "pane" "rename" (:pane-id handle) label)
+          handle))
+      (let [{:keys [target direction]} (split-placement handles)
+            handle (-> (run-scoped! session "pane" "split" target
+                                    "--direction" direction "--ratio" "0.5"
+                                    "--cwd" cwd "--no-focus")
+                       :out
+                       parse-created-pane)]
+        (run-scoped! session "pane" "rename" (:pane-id handle) label)
+        handle))))
 
 (defn launch-role! [session handle command]
   (run-scoped! session "pane" "run" (:pane-id handle) command)
@@ -133,7 +161,16 @@
              (let [session (session-name project-root)]
                (start-session! project-root session)))
    :prepare-role! (fn [project-root state role-spec]
-                    (create-role! project-root (:instance state) role-spec))
+                    (let [role (:role role-spec)
+                          existing-handle (get-in state [:roles role :handle])
+                          handles (->> (:roles state)
+                                       (sort-by key)
+                                       (mapv (comp :handle val)))]
+                      (let [handle (create-role! project-root (:instance state)
+                                                 role-spec handles)]
+                        (when existing-handle
+                          (stop-role! (:instance state) existing-handle))
+                        handle)))
    :launch-role! (fn [_project-root state handle command]
                    (launch-role! (:instance state) handle command))
    :stop-role! (fn [_project-root state handle]

@@ -262,7 +262,7 @@ SWARMFORGE_RUNTIME=tmux ./swarm
 SWARMFORGE_RUNTIME=herdr ./swarm
 ```
 
-The Herdr runtime requires Herdr 0.7.4 or newer. Install Herdr separately; SwarmForge never installs or updates it. Herdr mode creates one project-specific named session and one workspace per role, then opens Herdr's integrated view. Detaching with Herdr's `Ctrl-b q` leaves the agents, handoff daemon, and sleep inhibitor running. Use `./close-swarm` for explicit cleanup. An agent exiting does not close its workspace; for Herdr, role liveness means that the managed pane still exists.
+The Herdr runtime requires Herdr 0.7.4 or newer. Install Herdr separately; SwarmForge never installs or updates it. Herdr mode creates one project-specific named session with a shared `SwarmForge` workspace and one labeled pane per role, then opens Herdr's integrated view. Detach with Herdr's `Ctrl-b q`, which leaves the session server, agents, handoff daemon, and sleep inhibitor running. Do not use `herdr session stop` as a detach; like killing a tmux session, it terminates the live pane processes. Use `./close-swarm` for explicit cleanup. An agent exiting does not close its pane; for Herdr, role liveness means that the managed pane still exists.
 
 Runtime state is recorded atomically in the versioned `.swarmforge/runtime.edn` descriptor. Orchestration code addresses logical role names through the shared runtime interface rather than invoking tmux directly. The legacy `.swarmforge/tmux-socket` file is still written for compatibility with helpers from already-running tmux swarms.
 
