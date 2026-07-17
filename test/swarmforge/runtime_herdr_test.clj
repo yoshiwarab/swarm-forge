@@ -6,7 +6,7 @@
             [swarm-runtime :as runtime]))
 
 (def created-json
-  "{\"result\":{\"root_pane\":{\"pane_id\":\"w1:p1\",\"terminal_id\":\"term_1\",\"workspace_id\":\"w1\"},\"workspace\":{\"label\":\"coder\",\"workspace_id\":\"w1\"}}}")
+  "{\"result\":{\"root_pane\":{\"pane_id\":\"w1:p1\",\"tab_id\":\"w1:t1\",\"terminal_id\":\"term_1\",\"workspace_id\":\"w1\"},\"workspace\":{\"label\":\"project\",\"workspace_id\":\"w1\"}}}")
 
 (def split-json
   "{\"result\":{\"pane\":{\"pane_id\":\"w1:p2\",\"terminal_id\":\"term_2\",\"workspace_id\":\"w1\"}}}")
@@ -23,7 +23,7 @@
                (swap! commands conj (vec args))
                (cond
                  (= ["workspace" "list"] (take-last 2 args))
-                 {:exit 0 :out "{\"result\":{\"workspaces\":[]}}" :err ""}
+                 {:exit 0 :out "{\"result\":{\"workspaces\":[{\"workspace_id\":\"w0\",\"label\":\"SwarmForge\"}]}}" :err ""}
 
                  (some #{"create"} args)
                  {:exit 0 :out created-json :err ""}
@@ -44,8 +44,14 @@
         (herdr/stop-role! "swarmforge-1" reviewer)))
     (let [commands (mapv #(if (map? (first %)) (subvec % 1) %) @commands)]
       (is (some #{["herdr" "--session" "swarmforge-1"
+                   "workspace" "close" "w0"]}
+                commands))
+      (is (some #{["herdr" "--session" "swarmforge-1"
                    "workspace" "create" "--cwd" "/tmp/coder"
-                   "--label" "SwarmForge" "--no-focus"]}
+                   "--label" "project" "--no-focus"]}
+                commands))
+      (is (some #{["herdr" "--session" "swarmforge-1"
+                   "tab" "rename" "w1:t1" "SwarmForge"]}
                 commands))
       (is (some #{["herdr" "--session" "swarmforge-1"
                    "pane" "split" "w1:p1" "--direction" "right"
@@ -151,7 +157,8 @@
                                        {:role "coder" :display-name "Coder"
                                         :worktree-path "/tmp/project/coder"} [])
             handle (assoc handle :role "coder")]
-        (is (= {:workspace-id "w1" :pane-id "w1:p1" :terminal-id "term_1"}
+        (is (= {:workspace-id "w1" :tab-id "w1:t1"
+                :pane-id "w1:p1" :terminal-id "term_1"}
                (dissoc handle :role)))
         (herdr/launch-role! "swarmforge-305419896" handle "run coder")
         (herdr/send-line! "swarmforge-305419896" handle "wake up")

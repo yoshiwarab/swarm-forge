@@ -99,9 +99,10 @@
   session)
 
 (defn- pane-handle [pane]
-  {:workspace-id (:workspace_id pane)
-   :pane-id (:pane_id pane)
-   :terminal-id (:terminal_id pane)})
+  (cond-> {:workspace-id (:workspace_id pane)
+           :pane-id (:pane_id pane)
+           :terminal-id (:terminal_id pane)}
+    (:tab_id pane) (assoc :tab-id (:tab_id pane))))
 
 (defn- parse-created-handle [output path kind]
   (let [handle (pane-handle (get-in (json/parse-string output true) path))]
@@ -111,7 +112,11 @@
     handle))
 
 (defn parse-created-workspace [output]
-  (parse-created-handle output [:result :root_pane] "workspace"))
+  (let [handle (parse-created-handle output [:result :root_pane] "workspace")]
+    (when-not (:tab-id handle)
+      (throw (ex-info "Herdr did not return the required workspace tab identifier"
+                      {:output output})))
+    handle))
 
 (defn parse-created-pane [output]
   (parse-created-handle output [:result :pane] "pane"))
@@ -134,15 +139,19 @@
 
 (defn create-role! [project-root session role-spec handles]
   (let [label (:role role-spec)
+        project-label (str (.getFileName (fs/path project-root)))
         cwd (str (or (:worktree-path role-spec) project-root))]
     (if (empty? handles)
       (do
-        (doseq [workspace (filter #(= "SwarmForge" (:label %)) (workspaces session))]
+        (doseq [workspace (filter #(contains? #{project-label "SwarmForge"}
+                                              (:label %))
+                                  (workspaces session))]
           (run-scoped! session "workspace" "close" (:workspace_id workspace)))
         (let [handle (-> (run-scoped! session "workspace" "create"
-                                     "--cwd" cwd "--label" "SwarmForge" "--no-focus")
+                                     "--cwd" cwd "--label" project-label "--no-focus")
                          :out
                          parse-created-workspace)]
+          (run-scoped! session "tab" "rename" (:tab-id handle) "SwarmForge")
           (run-scoped! session "pane" "rename" (:pane-id handle) label)
           handle))
       (let [{:keys [target direction]} (split-placement handles)
