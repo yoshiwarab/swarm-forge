@@ -14,6 +14,9 @@
 (def replacement-json
   "{\"result\":{\"pane\":{\"pane_id\":\"w1:p3\",\"terminal_id\":\"term_3\",\"workspace_id\":\"w1\"}}}")
 
+(def fourth-pane-json
+  "{\"result\":{\"pane\":{\"pane_id\":\"w1:p4\",\"terminal_id\":\"term_4\",\"workspace_id\":\"w1\"}}}")
+
 (deftest herdr-runtime-places-roles-in-one-project-workspace
   (let [commands (atom [])
         run! (fn [& args]
@@ -99,6 +102,31 @@
                              {:role "coder" :worktree-path "/tmp/coder"}))))
     (is (not-any? #(some #{"close"} %) @commands))))
 
+(deftest fourth-herdr-role-splits-the-opposite-column-into-a-two-by-two-grid
+  (let [commands (atom [])
+        state {:instance "swarmforge-1"
+               :roles {"coder" {:handle {:workspace-id "w1" :pane-id "w1:p1"
+                                           :terminal-id "term_1" :layout-index 0}}
+                       "refactorer" {:handle {:workspace-id "w1" :pane-id "w1:p2"
+                                                :terminal-id "term_2" :layout-index 1}}
+                       "architect" {:handle {:workspace-id "w1" :pane-id "w1:p3"
+                                               :terminal-id "term_3" :layout-index 2}}}}
+        run! (fn [& args]
+               (swap! commands conj (vec args))
+               (if (some #{"split"} args)
+                 {:exit 0 :out fourth-pane-json :err ""}
+                 {:exit 0 :out "{}" :err ""}))]
+    (binding [herdr/*run-process* run!]
+      (is (= 3
+             (:layout-index
+              ((:prepare-role! herdr/adapter) "/tmp/project" state
+               {:role "specifier" :worktree-path "/tmp/specifier"})))))
+    (let [commands (mapv #(if (map? (first %)) (subvec % 1) %) @commands)]
+      (is (some #{["herdr" "--session" "swarmforge-1"
+                   "pane" "split" "w1:p2" "--direction" "down"
+                   "--ratio" "0.5" "--cwd" "/tmp/specifier" "--no-focus"]}
+                commands)))))
+
 (deftest herdr-runtime-constructs-explicitly-scoped-role-commands
   (let [commands (atom [])
         list-calls (atom 0)
@@ -121,9 +149,10 @@
              (herdr/start-session! "/tmp/project" "swarmforge-305419896")))
       (let [handle (herdr/create-role! "/tmp/project" "swarmforge-305419896"
                                        {:role "coder" :display-name "Coder"
-                                        :worktree-path "/tmp/project/coder"} [])]
+                                        :worktree-path "/tmp/project/coder"} [])
+            handle (assoc handle :role "coder")]
         (is (= {:workspace-id "w1" :pane-id "w1:p1" :terminal-id "term_1"}
-               handle))
+               (dissoc handle :role)))
         (herdr/launch-role! "swarmforge-305419896" handle "run coder")
         (herdr/send-line! "swarmforge-305419896" handle "wake up")
         (is (herdr/role-alive? "swarmforge-305419896" handle))
@@ -137,6 +166,9 @@
                   commands))
       (is (some #{["herdr" "--session" "swarmforge-305419896"
                    "pane" "run" "w1:p1" "wake up"]}
+                commands))
+      (is (some #{["herdr" "--session" "swarmforge-305419896"
+                   "agent" "rename" "w1:p1" "coder"]}
                 commands)))))
 
 (deftest herdr-runtime-builds-integrated-and-direct-attach-commands

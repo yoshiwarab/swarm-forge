@@ -156,6 +156,8 @@
 
 (defn launch-role! [session handle command]
   (run-scoped! session "pane" "run" (:pane-id handle) command)
+  (when-let [role (:role handle)]
+    (run-scoped! session "agent" "rename" (:pane-id handle) role))
   nil)
 
 (defn role-alive? [session handle]
@@ -174,6 +176,16 @@
   {:project-root (fs/absolutize (fs/path project-root))
    :session (:instance state)})
 
+(defn- handles-in-layout-order [roles]
+  (->> roles
+       (map-indexed (fn [insertion-index [_ {:keys [handle]}]]
+                      {:handle handle
+                       :insertion-index insertion-index
+                       :layout-index (or (:layout-index handle)
+                                         Long/MAX_VALUE)}))
+       (sort-by (juxt :layout-index :insertion-index))
+       (mapv :handle)))
+
 (def adapter
   {:start! (fn [project-root _options]
              (let [session (session-name project-root)]
@@ -181,14 +193,14 @@
    :prepare-role! (fn [project-root state role-spec]
                     (let [role (:role role-spec)
                           existing-handle (get-in state [:roles role :handle])
-                          handles (->> (:roles state)
-                                       (sort-by key)
-                                       (mapv (comp :handle val)))]
+                          handles (handles-in-layout-order (:roles state))
+                          layout-index (or (:layout-index existing-handle)
+                                           (count handles))]
                       (let [handle (create-role! project-root (:instance state)
                                                  role-spec handles)]
                         (when existing-handle
                           (stop-role! (:instance state) existing-handle))
-                        handle)))
+                        (assoc handle :layout-index layout-index :role role))))
    :launch-role! (fn [_project-root state handle command]
                    (launch-role! (:instance state) handle command))
    :stop-role! (fn [_project-root state handle]
