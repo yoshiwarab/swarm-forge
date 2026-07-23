@@ -4,11 +4,15 @@
         :task (do
                 (require 'clojure.test)
                 (require 'swarmforge.handoff-test)
+                (require 'swarmforge.handoff-daemon-test)
+                (require 'swarmforge.handoff-delivery-test)
                 (require 'swarmforge.runtime-selection-test)
                 (require 'swarmforge.runtime-herdr-test)
                 (require 'swarmforge.runtime-tmux-test)
                 (require 'swarmforge.script-test)
                 (let [{:keys [fail error]} (clojure.test/run-tests 'swarmforge.handoff-test
+                                                                    'swarmforge.handoff-daemon-test
+                                                                    'swarmforge.handoff-delivery-test
                                                                     'swarmforge.runtime-selection-test
                                                                     'swarmforge.runtime-herdr-test
                                                                     'swarmforge.runtime-tmux-test

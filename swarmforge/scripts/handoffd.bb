@@ -1,13 +1,14 @@
 #!/usr/bin/env bb
 
+(load-file (str (.getParent (java.io.File. *file*)) "/handoff_delivery.clj"))
 (load-file (str (.getParent (java.io.File. *file*)) "/runtimes/tmux.clj"))
 (load-file (str (.getParent (java.io.File. *file*)) "/runtimes/herdr.clj"))
 (load-file (str (.getParent (java.io.File. *file*)) "/swarm_runtime.clj"))
 
 (ns handoffd
   (:require [babashka.fs :as fs]
-            [clojure.java.io :as io]
             [clojure.string :as str]
+            [handoff-delivery :as delivery]
             [swarm-runtime :as runtime]))
 
 (def poll-ms 1000)
@@ -58,42 +59,6 @@
                  :agent agent
                  :receive-mode (or receive-mode "task")}])))
 
-(defn parse-message [path]
-  (let [content (slurp (str path))
-        [header body] (str/split content #"\n\n" 2)
-        headers (into {}
-                      (for [line (str/split-lines header)
-                            :let [[k v] (str/split line #": " 2)]
-                            :when (and k v)]
-                        [k v]))]
-    {:headers headers
-     :body (or body "")
-     :content content}))
-
-(defn render-message [headers body]
-  (let [preferred ["id" "from" "to" "recipient" "priority" "type" "role" "commit"
-                   "message" "created_at" "enqueued_at" "dequeued_at" "completed_at"]
-        remaining (->> (keys headers)
-                       (remove (set preferred))
-                       sort)
-        ordered (concat preferred remaining)]
-    (str (str/join "\n"
-                   (for [k ordered
-                         :let [v (get headers k)]
-                         :when v]
-                     (str k ": " v)))
-         "\n\n"
-         body)))
-
-(defn add-delivery-headers [message recipient]
-  (-> message
-      (assoc-in [:headers "recipient"] recipient)
-      (assoc-in [:headers "enqueued_at"] (now))))
-
-(defn target-path [role-info filename]
-  (fs/path (:worktree-path role-info)
-           ".swarmforge" "handoffs" "inbox" "new" filename))
-
 (defn notify! [role]
   (runtime/send-line! project-root role wake-message))
 
@@ -112,29 +77,6 @@
     (log! "failed" (str path) reason)
     (spit (str path ".error") (str reason "\n"))
     (move-with-collision path failed-dir)))
-
-(defn deliver! [roles sender-role path]
-  (let [filename (fs/file-name path)
-        message (parse-message path)
-        headers (:headers message)
-        recipients (some-> (get headers "to") (str/split #",") seq)]
-    (if-not recipients
-      (fail! path "missing to header")
-      (do
-        (doseq [recipient recipients]
-          (let [role-info (get roles recipient)]
-            (when-not role-info
-              (throw (ex-info (str "unknown recipient " recipient) {:recipient recipient})))
-            (let [target (target-path role-info filename)
-                  delivered (add-delivery-headers message recipient)]
-              (fs/create-dirs (fs/parent target))
-              (when-not (fs/exists? target)
-                (spit (str target) (render-message (:headers delivered) (:body delivered))))
-              (notify! recipient))))
-        (move-with-collision path
-                             (fs/path (get-in roles [sender-role :worktree-path])
-                                      ".swarmforge" "handoffs" "sent"))
-        (log! "delivered" (str path))))))
 
 (defn outbox-files [role-info]
   (let [outbox (fs/path (:worktree-path role-info) ".swarmforge" "handoffs" "outbox")]
@@ -166,14 +108,21 @@
         (doseq [[role role-info] roles
                 path (or (outbox-files role-info) [])
                 :while (not (should-stop?))]
-          (try
-            (deliver! roles role path)
-            (catch Exception e
-              (log! "error" (str path) (.getMessage e))
-              (try
-                (fail! path (.getMessage e))
-                (catch Exception nested
-                  (log! "failed-to-archive" (str path) (.getMessage nested)))))))))))
+          (delivery/process!
+           {:deliver-options
+            {:roles roles
+             :sender-role role
+             :path path
+             :now now
+             :notify! notify!
+             :move-sent! (fn [sender source]
+                           (move-with-collision
+                            source
+                            (fs/path (get-in roles [sender :worktree-path])
+                                     ".swarmforge" "handoffs" "sent"))
+                           (log! "delivered" (str source)))}
+            :fail! fail!
+            :log! log!}))))))
 
 (defn shutdown! []
   (reset! stopping-flag true)

@@ -1,5 +1,6 @@
 #!/usr/bin/env bb
 
+(load-file (str (.getParent (java.io.File. *file*)) "/handoff_daemon.clj"))
 (load-file (str (.getParent (java.io.File. *file*)) "/runtimes/tmux.clj"))
 (load-file (str (.getParent (java.io.File. *file*)) "/runtimes/herdr.clj"))
 (load-file (str (.getParent (java.io.File. *file*)) "/swarm_runtime.clj"))
@@ -7,7 +8,9 @@
 (ns swarmforge
   (:require [babashka.fs :as fs]
             [babashka.process :as process]
+            [clojure.java.io :as io]
             [clojure.string :as str]
+            [handoff-daemon :as handoff-daemon]
             [swarm-runtime :as runtime]))
 
 (def session-prefix "swarmforge")
@@ -388,17 +391,36 @@
       nil)))
 
 (defn start-handoff-daemon! [ctx]
-  (fs/delete-if-exists (fs/path (:daemon-dir ctx) "stop"))
-  (let [command (into (vec (sleep-inhibitor-prefix))
-                      [(str (fs/path (:script-dir ctx) "handoffd.bb"))
-                       (str (:working-dir ctx))])]
-    (process/process command
-                     {:out (str (:handoff-daemon-log ctx))
-                      :err :out})
-    (println (str green "Started handoff daemon"
-                  (when (> (count command) 2) " with OS sleep prevention")
-                  "."
-                  reset))))
+  (let [stop-file (fs/path (:daemon-dir ctx) "stop")
+        pid-file (fs/path (:daemon-dir ctx) "handoffd.pid")
+        direct-command [(str (fs/path (:script-dir ctx) "handoffd.bb"))
+                        (str (:working-dir ctx))]
+        inhibitor (vec (sleep-inhibitor-prefix))
+        spawn! #(process/process %
+                                 {:out :append
+                                  :out-file (io/file (str (:handoff-daemon-log ctx)))
+                                  :err :out})]
+    (fs/delete-if-exists stop-file)
+    (fs/delete-if-exists pid-file)
+    (let [{:keys [sleep-prevention?]}
+          (handoff-daemon/start!
+           (merge
+            (handoff-daemon/production-options
+             {:pid-file pid-file
+              :spawn! spawn!
+              :warn! (fn [message]
+                       (binding [*out* *err*]
+                         (println (str yellow "Warning:" reset " " message)))
+                       (spit (str (:handoff-daemon-log ctx))
+                             (str message "\n")
+                             :append true))})
+            {:inhibited-command (when (seq inhibitor)
+                                  (into inhibitor direct-command))
+             :direct-command direct-command}))]
+      (println (str green "Started handoff daemon"
+                    (when sleep-prevention? " with OS sleep prevention")
+                    "."
+                    reset)))))
 
 (defn adapter-script [ctx command & args]
   (let [script (str "SCRIPT_DIR=" (sq (str (:script-dir ctx))) "\n"
