@@ -330,7 +330,9 @@
                   "copilot" (str "copilot -C " (sq (str role-worktree)) " --name " (sq (str "SwarmForge " display)) " " (extra-args-prefix row) "-i \"$(cat " (sq (str prompt-file)) ")\"")
                   "grok" (str "grok --cwd " (sq (str role-worktree)) " " (grok-permission-prefix row) (extra-args-prefix row) "--rules \"$(cat " (sq (str prompt-file)) ")\" --verbatim \"$(cat " (sq (str prompt-file)) ")\"")))
       (and (= index 0)
-           (= :per-role (runtime/presentation-mode (:working-dir ctx))))
+           (= :per-role
+              (or (:presentation-mode ctx)
+                  (runtime/presentation-mode (:working-dir ctx)))))
       (str "; exit_code=$?; SWARMFORGE_TERMINAL_BACKEND=" (sq (:terminal-backend ctx))
            " nohup " (sq (str (fs/path (:script-dir ctx) "swarm-cleanup.sh")))
            " " (sq (str (:working-dir ctx)))
@@ -585,11 +587,9 @@
     (println (:window-base-index detected) (:pane-base-index detected))))
 
 (defn test-launch-command! [root agent & [extra-args]]
-  (runtime/write-state! root {:version runtime/state-version
-                              :kind :tmux
-                              :instance ""
-                              :roles {}})
-  (let [ctx (assoc (context root) :terminal-backend "none")
+  (let [ctx (assoc (context root)
+                   :terminal-backend "none"
+                   :presentation-mode :per-role)
         row {:role "coder"
              :agent agent
              :session "swarmforge-coder"

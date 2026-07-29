@@ -268,6 +268,22 @@
       (finally
         (fs/delete-tree root)))))
 
+(deftest launch-command-test-helper-preserves-live-runtime-state
+  (let [root (tmp-dir)
+        runtime-file (fs/path root ".swarmforge/runtime.edn")
+        live-state (str "{:version 1, :kind :herdr, :instance \"live-session\", "
+                        ":roles {\"coder\" {:status :ready}}}\n")]
+    (try
+      (write-file runtime-file live-state)
+      (run {:dir root}
+           (script "swarmforge.bb")
+           "--test-launch-command"
+           (str root)
+           "codex")
+      (is (= live-state (slurp (str runtime-file))))
+      (finally
+        (fs/delete-tree root)))))
+
 (deftest grok-launch-command-passes-initial-prompt
   (let [root (tmp-dir)]
     (try
