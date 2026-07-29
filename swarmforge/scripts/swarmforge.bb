@@ -335,7 +335,7 @@
            " nohup " (sq (str (fs/path (:script-dir ctx) "swarm-cleanup.sh")))
            " " (sq (str (:working-dir ctx)))
            " " (sq (str (:window-ids-file ctx)))
-           " >/dev/null 2>&1 &!; exit $exit_code"))))
+           " >/dev/null 2>&1 & exit $exit_code"))))
 
 (defn launch-role! [ctx index row]
   (let [session (:session row)
@@ -585,6 +585,10 @@
     (println (:window-base-index detected) (:pane-base-index detected))))
 
 (defn test-launch-command! [root agent & [extra-args]]
+  (runtime/write-state! root {:version runtime/state-version
+                              :kind :tmux
+                              :instance ""
+                              :roles {}})
   (let [ctx (assoc (context root) :terminal-backend "none")
         row {:role "coder"
              :agent agent
@@ -595,7 +599,7 @@
              :receive-mode "task"
              :extra-args extra-args}]
     (fs/create-dirs (:prompts-dir ctx))
-    (println (launch-command ctx 1 row))))
+    (println (launch-command ctx 0 row))))
 
 (defn test-sleep-inhibitor-prefix! []
   (println (str/join " " (or (sleep-inhibitor-prefix) []))))

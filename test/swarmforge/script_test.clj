@@ -261,7 +261,10 @@
         (is (re-find #"--config 'shell_environment_policy\.set\.PATH=\"[^']*swarmforge/scripts[^']*\"'"
                      command))
         (is (str/includes? command
-                           "--config 'shell_environment_policy.set.SWARMFORGE_ROLE=\"coder\"'")))
+                           "--config 'shell_environment_policy.set.SWARMFORGE_ROLE=\"coder\"'"))
+        (is (str/includes? command "nohup "))
+        (is (str/includes? command " & exit $exit_code"))
+        (is (not (str/includes? command "&!"))))
       (finally
         (fs/delete-tree root)))))
 
