@@ -8,6 +8,43 @@
   - Go: install with `go install`; mutation `github.com/unclebob/mutate4go`, CRAP `github.com/unclebob/crap4go`, DRY `github.com/unclebob/dry4go`.
   - Clojure: install with Clojure CLI/deps.edn; mutation `github.com/unclebob/clj-mutate`, CRAP `github.com/unclebob/crap4clj`, DRY `github.com/unclebob/dry4clj`.
   - Java: install with Maven (`mvn`); mutation `github.com/unclebob/mutate4java`, CRAP `github.com/unclebob/crap4java`, DRY `github.com/unclebob/dry4java`.
+- Treat the language table as a set of maintained defaults, not an exhaustive
+  list. For another ecosystem, use its profile below or the target project's
+  documented stable commands rather than forcing an unrelated listed tool.
+- Ecosystem profiles and target-project stable commands override generic
+  startup-tool and role-specific install-at-startup instructions. In
+  particular, TypeScript roles must not eagerly install every deep-gate
+  dependency at swarm startup; the role that owns a gate adds its project-local
+  dependency when the current slice first needs that gate.
+
+## TypeScript Toolchain Profile
+- Respect the target project's committed package manager and lockfile. Add
+  analysis dependencies as project-local development dependencies only when
+  the current slice first needs the corresponding gate.
+- Use the project's ordinary TypeScript test runner for the fast suite. For
+  Vitest projects, install a compatible coverage provider such as
+  `@vitest/coverage-v8` before requiring a coverage run.
+- Use StrykerJS with the matching test-runner plugin for language mutation.
+  Mutate selected testable domain modules through separate stable commands;
+  do not indiscriminately mutate an entire framework-heavy application.
+- Keep mutation, property, browser, coverage, duplication, and acceptance
+  mutation commands separate from the ordinary fast test command.
+- Use `jscpd` for report-only duplication detection. Treat its output as review
+  evidence rather than a mandate to merge merely similar code.
+- Use `fast-check` for genuine invariants such as state-machine sequences,
+  round trips, conservation, idempotence, ordering, and parsing/formatting
+  stability. Keep expensive property suites behind a separate command.
+- Use ESLint complexity rules only when the configured parser supports the
+  project's TypeScript compiler version. When it does not, keep `tsc` as the
+  authoritative type gate and use a compatible syntax-only analyzer such as
+  Oxlint for the narrow complexity signal.
+- Verify Stryker's preprocessing compatibility with the project's TypeScript
+  version before mutation. If preprocessing is incompatible and in-place
+  mutation is used, restrict it to clean, explicitly bounded pure modules and
+  verify that the original file bytes are restored after every run.
+- For Gherkin acceptance work, use the Acceptance Pipeline Specification
+  parser and mutator, with project-specific TypeScript generation, handlers,
+  runtime, and runner adapters.
 
 ## Language Defaults
 - For Clojure projects, prefer Babashka where possible.

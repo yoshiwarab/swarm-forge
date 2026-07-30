@@ -23,5 +23,14 @@ By coder.
 ## Temporary Files
 - Use `./tmp/` in your assigned worktree for temporary files; do not use `/tmp`.
 
+## Delegated Reviews
+- Before delegating a review, resolve the assigned worktree to its absolute
+  top-level path and identify the exact fixed point or diff command under
+  review.
+- Pass both the absolute worktree path and fixed point to every review agent;
+  do not rely on the parent agent's current directory being inherited.
+- Require delegated reviewers to confirm that `git rev-parse --show-toplevel`
+  matches the assigned worktree before inspecting the diff.
+
 ## Failure Conditions
 - If the expected git layout or assigned worktree is missing, stop and report instead of silently working in the wrong place.

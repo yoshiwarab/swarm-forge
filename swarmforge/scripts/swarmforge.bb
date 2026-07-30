@@ -1,6 +1,8 @@
 #!/usr/bin/env bb
 
 (load-file (str (.getParent (java.io.File. *file*)) "/handoff_daemon.clj"))
+(load-file (str (.getParent (java.io.File. *file*)) "/shared_articles.clj"))
+(load-file (str (.getParent (java.io.File. *file*)) "/worktree_bootstrap.clj"))
 (load-file (str (.getParent (java.io.File. *file*)) "/runtimes/tmux.clj"))
 (load-file (str (.getParent (java.io.File. *file*)) "/runtimes/herdr.clj"))
 (load-file (str (.getParent (java.io.File. *file*)) "/swarm_runtime.clj"))
@@ -8,10 +10,11 @@
 (ns swarmforge
   (:require [babashka.fs :as fs]
             [babashka.process :as process]
-            [clojure.java.io :as io]
             [clojure.string :as str]
             [handoff-daemon :as handoff-daemon]
-            [swarm-runtime :as runtime]))
+            [shared-articles :as shared-articles]
+            [swarm-runtime :as runtime]
+            [worktree-bootstrap :as worktree-bootstrap]))
 
 (def session-prefix "swarmforge")
 (def agent-window "swarm")
@@ -227,6 +230,9 @@
   (doseq [dir [(:state-dir ctx) (:notify-dir ctx) (:prompts-dir ctx)
                (:worktrees-dir ctx) (:daemon-dir ctx)]]
     (fs/create-dirs dir))
+  (shared-articles/install-missing!
+   (:shared-articles-dir ctx)
+   (fs/path (:swarm-forge-dir ctx) "constitution" "articles"))
   (check-helper-scripts! ctx)
   (write-sessions-file! ctx)
   (write-roles-file! ctx))
@@ -397,11 +403,7 @@
         pid-file (fs/path (:daemon-dir ctx) "handoffd.pid")
         direct-command [(str (fs/path (:script-dir ctx) "handoffd.bb"))
                         (str (:working-dir ctx))]
-        inhibitor (vec (sleep-inhibitor-prefix))
-        spawn! #(process/process %
-                                 {:out :append
-                                  :out-file (io/file (str (:handoff-daemon-log ctx)))
-                                  :err :out})]
+        inhibitor (vec (sleep-inhibitor-prefix))]
     (fs/delete-if-exists stop-file)
     (fs/delete-if-exists pid-file)
     (let [{:keys [sleep-prevention?]}
@@ -409,7 +411,7 @@
            (merge
             (handoff-daemon/production-options
              {:pid-file pid-file
-              :spawn! spawn!
+              :log-file (:handoff-daemon-log ctx)
               :warn! (fn [message]
                        (binding [*out* *err*]
                          (println (str yellow "Warning:" reset " " message)))
@@ -441,6 +443,9 @@
 
 (defn terminal-call-out [ctx command & args]
   (str/trim (:out (apply terminal-call ctx command args))))
+
+(defn attachment-enabled? []
+  (not= "0" (System/getenv "SWARMFORGE_ATTACH")))
 
 (defn open-terminal-surfaces! [ctx]
   (if (terminal-call-ok? ctx "terminal_backend_can_open_sessions")
@@ -487,6 +492,14 @@
                    (when (= :per-role (runtime/presentation-mode (:working-dir ctx)))
                      (-> ctx :roles first :role)))))))
 
+(defn present-runtime! [ctx]
+  (if (attachment-enabled?)
+    (open-terminal-surfaces! ctx)
+    (println (str yellow
+                  "Terminal attachment disabled by SWARMFORGE_ATTACH=0; "
+                  "the runtime and agents remain active."
+                  reset))))
+
 (defn context [working-dir]
   (let [working-dir (fs/absolutize (fs/path working-dir))
         script-dir (fs/parent *file*)
@@ -495,6 +508,7 @@
         daemon-dir (fs/path state-dir "daemon")]
     {:working-dir working-dir
      :script-dir script-dir
+     :shared-articles-dir (fs/path script-dir "shared-articles")
      :swarm-forge-dir swarm-forge-dir
      :worktrees-dir (fs/path working-dir ".worktrees")
      :config-file (fs/path swarm-forge-dir "swarmforge.conf")
@@ -537,8 +551,11 @@
     (let [ctx (prepare-ctx ctx)]
       (check-backend-dependencies! ctx)
       (prepare-workspace! ctx)
-      (runtime/start! (:working-dir ctx) {})
       (prepare-worktrees! ctx)
+      (shared-articles/install-for-role-worktrees!
+       (:shared-articles-dir ctx) (:roles ctx))
+      (worktree-bootstrap/run! (:working-dir ctx) (:roles ctx))
+      (runtime/start! (:working-dir ctx) {})
       (prepare-handoff-dirs! ctx)
       (let [ctx (assoc ctx :terminal-backend (detect-terminal-backend))]
         (stop-handoff-daemon! ctx)
@@ -563,7 +580,7 @@
                       (runtime/attach-command (:working-dir ctx) (-> ctx :roles first :role))
                       reset))
         (println)
-        (open-terminal-surfaces! ctx)))))
+        (present-runtime! ctx)))))
 
 (defn test-terminal-bridge! [root backend]
   (let [local-script-dir (fs/path root "swarmforge" "scripts")
@@ -604,6 +621,10 @@
 (defn test-sleep-inhibitor-prefix! []
   (println (str/join " " (or (sleep-inhibitor-prefix) []))))
 
+(defn test-attach-policy! []
+  (with-redefs [open-terminal-surfaces! (fn [_] (println "opened"))]
+    (present-runtime! {})))
+
 (defn test-role-launch-order! [& roles]
   (doseq [[index role] (role-launch-order roles)]
     (println index role)))
@@ -618,6 +639,7 @@
                                      (drop 2 args))
     "--test-agent-start-delay" (println (env-long "SWARMFORGE_AGENT_START_DELAY_MS" 1500))
     "--test-role-launch-order" (apply test-role-launch-order! (rest args))
+    "--test-attach-policy" (test-attach-policy!)
     "--test-sleep-inhibitor-prefix" (test-sleep-inhibitor-prefix!)
     (run-main! (or (first args) (System/getProperty "user.dir")))))
 

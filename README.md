@@ -171,7 +171,7 @@ In a runnable branch:
 
 ## Handoff Protocol
 
-Startup syncs the shared helper scripts into every role worktree under `swarmforge/scripts/` and puts that local directory on the agent's `PATH`. Agents do not send tmux messages directly. The launcher starts `handoffd.bb`, which owns tmux socket access, watches each agent outbox, copies validated handoff files into recipient inboxes, and sends only generic wake-up notifications.
+Startup syncs the shared helper scripts into every role worktree under `swarmforge/scripts/` and puts that local directory on the agent's `PATH`. Agents do not address the selected runtime directly. The launcher starts `handoffd.bb` as a detached process, which owns runtime notification access, watches each agent outbox, copies validated handoff files into recipient inboxes, and sends only generic wake-up notifications.
 
 Agents interact with handoffs through three helper scripts:
 
@@ -221,6 +221,12 @@ window coder copilot wt-coder --yolo
 window architect claude wt-arch task --dangerously-skip-permissions
 ```
 
+Codex roles use Codex's normal approval and sandbox defaults unless the project
+supplies explicit arguments. Fully unattended roles can opt into a profile such
+as `--ask-for-approval never --sandbox danger-full-access`, but that grants the
+agent broad authority over the machine and should only be used in an isolated,
+trusted environment. SwarmForge does not silently enable that profile.
+
 You can define as many windows as your project needs. Each `role` maps to a corresponding prompt file at `swarmforge/roles/<role>.prompt`, so a config containing `architect`, `coder`, `reviewer`, `research`, and `release` windows would expect:
 
 - `swarmforge/roles/architect.prompt`
@@ -249,6 +255,23 @@ In the example above, the agents run in these worktrees:
 
 If a window uses `master` as its worktree name, SwarmForge does not create `.worktrees/master`; that role runs in the main working directory on the `master` branch.
 
+### Optional Worktree Bootstrap
+
+If the project provides an executable `swarmforge/worktree-bootstrap`,
+SwarmForge runs it once for every dedicated role worktree after creating the
+worktrees and before starting the runtime or any agent. The hook runs with the
+role worktree as its current directory and receives:
+
+```text
+swarmforge/worktree-bootstrap <role> <absolute-worktree-path>
+```
+
+Use the hook for project-local prerequisites that Git does not carry into a new
+worktree, such as ignored dependency checkouts. Keep it deterministic and
+idempotent. Roles assigned to `master` or `none` do not invoke it. A missing
+hook is ignored; a present non-executable or failing hook stops startup before
+the runtime is created.
+
 ## tmux Behavior
 
 SwarmForge uses a project-specific tmux socket recorded in `.swarmforge/tmux-socket`, so each project swarm is isolated from other tmux sessions. It also honors tmux `base-index` and `pane-base-index` settings when launching agents and sending notifications, so configurations that number windows or panes from `1` work without requiring users to change their tmux preferences.
@@ -268,6 +291,10 @@ Runtime state is recorded atomically in the versioned `.swarmforge/runtime.edn` 
 
 An unknown runtime fails during startup and reports the available values. `SWARMFORGE_TERMINAL` continues to select only the presentation backend, such as Terminal.app, Ghostty, or Windows Terminal.
 
+Projects that require Herdr should set `SWARMFORGE_RUNTIME=herdr` in their
+checked-in launch wrapper or package script. A bare `./swarm` intentionally
+continues to select tmux for backward compatibility.
+
 ## Terminal Behavior
 
 SwarmForge opens trackable terminal windows or tabs through a small terminal backend adapter.
@@ -276,7 +303,7 @@ Default detection:
 
 - If AppleScript is available, SwarmForge opens macOS Terminal.app windows.
 - Otherwise, if `wt.exe` is available, SwarmForge opens Windows Terminal windows.
-- Otherwise, SwarmForge attaches the cleanup tmux session in the current shell.
+- Otherwise, SwarmForge attaches the selected runtime in the current shell.
 
 After copying a runnable branch, set `SWARMFORGE_TERMINAL` to override detection:
 
@@ -287,7 +314,18 @@ SWARMFORGE_TERMINAL=windows-terminal ./swarm
 SWARMFORGE_TERMINAL=none ./swarm
 ```
 
-Use `ghostty` when you want SwarmForge to open Ghostty tabs instead of the default Terminal.app windows. Use `windows-terminal` when you want SwarmForge to open Windows Terminal windows from WSL. Use `none` when you want SwarmForge to skip terminal automation and attach the cleanup tmux session in the current shell.
+Use `ghostty` when you want SwarmForge to open Ghostty tabs instead of the default Terminal.app windows. Use `windows-terminal` when you want SwarmForge to open Windows Terminal windows from WSL. Use `none` when you want SwarmForge to skip terminal automation and attach the selected runtime in the current shell.
+
+For a completely headless launch, set `SWARMFORGE_ATTACH=0`. SwarmForge starts
+the runtime, handoff daemon, and agents, then returns without opening a terminal
+surface or attaching the current shell:
+
+```sh
+SWARMFORGE_RUNTIME=herdr SWARMFORGE_ATTACH=0 ./swarm
+```
+
+Use the runtime's normal attach command later. `./close-swarm` remains the
+explicit cleanup path.
 
 ### Adding A Terminal Backend
 

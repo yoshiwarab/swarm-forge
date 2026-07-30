@@ -202,6 +202,19 @@
     (is (= "2750" (str/trim (:out configured-result))))
     (is (= "1500" (str/trim (:out invalid-result))))))
 
+(deftest swarmforge-terminal-attachment-can-be-disabled
+  (let [default-result (run {:dir repo-root}
+                            (script "swarmforge.bb")
+                            "--test-attach-policy")
+        disabled-result (run {:dir repo-root
+                              :env {"SWARMFORGE_ATTACH" "0"}}
+                             (script "swarmforge.bb")
+                             "--test-attach-policy")]
+    (is (= "opened" (str/trim (:out default-result))))
+    (is (not (str/includes? (:out disabled-result) "opened")))
+    (is (str/includes? (:out disabled-result)
+                       "Terminal attachment disabled by SWARMFORGE_ATTACH=0"))))
+
 (deftest swarmforge-launches-cleanup-owner-after-other-roles
   (let [result (run {:dir repo-root}
                     (script "swarmforge.bb")

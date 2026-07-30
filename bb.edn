@@ -9,12 +9,16 @@
                 (require 'swarmforge.runtime-selection-test)
                 (require 'swarmforge.runtime-herdr-test)
                 (require 'swarmforge.runtime-tmux-test)
+                (require 'swarmforge.shared-articles-test)
                 (require 'swarmforge.script-test)
+                (require 'swarmforge.worktree-bootstrap-test)
                 (let [{:keys [fail error]} (clojure.test/run-tests 'swarmforge.handoff-test
                                                                     'swarmforge.handoff-daemon-test
                                                                     'swarmforge.handoff-delivery-test
                                                                     'swarmforge.runtime-selection-test
                                                                     'swarmforge.runtime-herdr-test
                                                                     'swarmforge.runtime-tmux-test
-                                                                    'swarmforge.script-test)]
+                                                                    'swarmforge.shared-articles-test
+                                                                    'swarmforge.script-test
+                                                                    'swarmforge.worktree-bootstrap-test)]
                   (System/exit (+ fail error))))}}}
